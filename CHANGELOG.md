@@ -5,6 +5,28 @@ Raw benchmark JSONs and logs live under [validation/](validation); profiling
 breakdowns and rejected experiments are documented in
 [EXPERIMENTS.md](EXPERIMENTS.md).
 
+## v2 · 2026-12-27 · Faster branches and follow-ups
+
+- On a 74K-token chat, median time to first token fell from 200.2 to
+  44.5 ms for a branch and from 36.2 to 19.0 ms for a follow-up.
+  Hyperflare reuses shared GPU pages and rendered chat prefixes.
+- The server now loads the RAM embedding table after the GPU weights,
+  with two readers. Median startup on one NVMe drive was 25.4 s,
+  compared with 26.1 s on v1 and 32.5 s before the fix.
+- The [upgrade](README.md#upgrade-from-v1) keeps the v1 weights, exporter
+  and signed core. The launcher sets eight streams by default.
+
+Both versions retrieved all nine codes on each launch. One uncached v2
+opening reply missed the requested `OK`. The [quality checks](validation/2026-12-26/QUALITY.md#startup-fix)
+found no conclusive change in perplexity. See the [cache study](validation/2026-12-26/README.md)
+for measurements and reproduction steps.
+
+## v1 · Initial tagged release
+
+The [v1 release](https://github.com/ZeroHopsAI/Qwen4-35B-A3B-NVFP4-RTX-5090/releases/tag/v1)
+uses the Swift MXFP8 hybrid by default. See the
+[December 17 evaluation](validation/2026-12-17/README.md).
+
 ## 2026-12-13 · Strict function calls for JMNI and Swift MXFP8
 
 The image `qwen4-hyperflare-rtx5090:main-20261213-strict-tools` includes

@@ -1,4 +1,4 @@
-"""Deterministic tool-calling, multi-turn roundtrip, and static code-reasoning eval.
+"""Fixed tool-calling, multi-turn roundtrip, and static code-reasoning cases.
 
 Never executes model-generated code or tool calls; validates tool names,
 argument types/values, JSON schemas, and static code-analysis answers.

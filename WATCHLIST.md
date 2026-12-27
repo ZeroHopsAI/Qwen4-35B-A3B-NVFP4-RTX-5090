@@ -5,13 +5,22 @@ Tracked upstream PRs and checkpoint improvements relevant to serving Qwen4
 [Dockerfile](Dockerfile) instead of maintaining long-lived downstream forks;
 revisit and rebuild once these merge upstream.
 
-Last checked on **2026-12-13** for Qwen4 on SM120.
+## RTX 5090 cache study, 2026-12-26
 
-## New PRs to adopt once merged
+See the [v2 measurements](validation/2026-12-26/README.md).
+
+| Candidate | Decision |
+| --- | --- |
+| Hyperflare [#1482](https://github.com/NVIDIA/hyperflare-inference/pull/1482) and [#1242](https://github.com/NVIDIA/hyperflare-inference/pull/1242) | v2 reuses GPU pages when branching and rendered chat prefixes on follow-ups. The launcher sets concurrency explicitly for [#1359](https://github.com/NVIDIA/hyperflare-inference/pull/1359). |
+| Hyperflare [#929](https://github.com/NVIDIA/hyperflare-inference/pull/929) | v2 includes the [single-drive startup fix](validation/2026-12-26/README.md#server-startup-on-one-nvme-drive). Recheck the read size and reader count on the next server upgrade. |
+| Recipes [#355](https://github.com/local-inference-lab/hyperflare-recipes/pull/355) | Explicit fused multiply-add made replayed GDN state agree with verification in the isolated test. Qualify separately from runtime changes. |
+| Recipes [#643](https://github.com/local-inference-lab/hyperflare-recipes/pull/643) | Keep the current GDN commit kernel. The single launch was slower at batches 2 through 8 in the measured SM120 configurations. |
+
+## KV format migration
 
 | Repo / PR | Status | Why it matters (RTX 5090 / SM120) | Verify on adoption |
 | --- | --- | --- | --- |
-| Upstream QSA NVFP4 KV ([flashinfer#339](https://github.com/local-inference-lab/flashinfer/pull/339), [recipes#278](https://github.com/local-inference-lab/hyperflare-recipes/pull/278)) | FlashInfer merged (`dd16f32e`); Qwen4 recipe opt-in still open | FlashInfer now has native block-16 `nvfp4_4o6kv` QSA read/write support with separate K/V scale planes. The recipe PR wires it into `qwen4_35b` but rejects JMNI’s calibrated KV scales. This is not a drop-in replacement for our inline 144-byte cache and does not by itself unblock the `b3c4a205` pin. The earlier generic [flashinfer#143](https://github.com/local-inference-lab/flashinfer/pull/143) rewrite still conflicts with the local writer patch. | Once the recipe merges, test compatible pins and a fresh export with vision and DFlash2. At `C=16`, require `>= 850K` KV tokens, a same-stack precision audit, and 500K/750K needle retrieval before retiring [the local patch](patches/nvfp4_kv_cache.py). |
+| Upstream QSA NVFP4 KV ([flashinfer#339](https://github.com/local-inference-lab/flashinfer/pull/339), [recipes#278](https://github.com/local-inference-lab/hyperflare-recipes/pull/278)) | FlashInfer merged (`dd16f32e`). Recipe PR closed unmerged. | Native block-16 `nvfp4_4o6kv` QSA uses separate K/V scale planes. Our 144-byte layout stores scales inline. The [flashinfer#143](https://github.com/local-inference-lab/flashinfer/pull/143) rewrite still conflicts with the local writer patch. | Test compatible pins and a fresh export with vision and DFlash2. At `C=16`, require `>= 850K` KV tokens, a same-stack precision audit, and 500K/750K needle retrieval before retiring [the local patch](patches/nvfp4_kv_cache.py). |
 
 ## Next experiments
 
@@ -34,16 +43,12 @@ Last checked on **2026-12-13** for Qwen4 on SM120.
   server timing differ from our cold chat TTFT. [Basalt](https://github.com/aktor-lab/Qwen4-Basalt-NVFP4)
   also recommends RAM-backed PLE, already enabled here.
 
-## Pinned PRs already in `Dockerfile` (cleanup once merged)
-
-These PRs are merged into our Docker build via pinned SHAs and local
-conflict-resolution patches in [patches/](patches/). Once merged into upstream
-`main`, [Dockerfile](Dockerfile) can drop the corresponding merge step and
-patch file.
+## Hyperflare patches
 
 | Repo / PR | Status | Pinned in `Dockerfile` as | Local patch to retire |
 | --- | --- | --- | --- |
-| [NVIDIA/hyperflare-inference#736](https://github.com/NVIDIA/hyperflare-inference/pull/736) — `fix(helios): zero reclaimed VMM-aliased snapshot KV pages before reuse` | Open | `HYPERFLARE_PR736_REV` | [patches/inference_pr736_merge.patch](patches/inference_pr736_merge.patch) |
+| [Hyperflare #736](https://github.com/NVIDIA/hyperflare-inference/pull/736) | Closed unmerged | `HYPERFLARE_PR736_REV` | The [snapshot patch](patches/inference_pr736_merge.patch) remains in the v1 exporter source only. Review [#965](https://github.com/NVIDIA/hyperflare-inference/pull/965) and [FlashInfer #444](https://github.com/local-inference-lab/flashinfer/pull/444) when migrating kernels. |
+| [Hyperflare #982](https://github.com/NVIDIA/hyperflare-inference/pull/982) | Merged | Included in the v2 server | v2 uses upstream strict Qwen tool delimiters. The v1 backport has been removed. |
 
 ## Adopted upstream (2026-12-09)
 

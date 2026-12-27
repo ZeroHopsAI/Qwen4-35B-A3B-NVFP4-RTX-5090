@@ -1085,3 +1085,18 @@ graph LR
   - Precision and sanity checks: 60-passage exact-target full-vocab PPL 3.0257 overall (vs `NX` 3.0339), 2.0465 code (vs `NX` 2.0653), 1.8538 math (vs `NX` 1.8640 and `SX` 1.8583); 990,272 NVFP4 KV tokens; 7/7 smoke; 6/6 strict tools (`xhigh`); 3/3 exact needle retrieval (32K, 131K, 254K); 20/29 valid MMMU-Pro Standard-10 and 16/22 valid MMMU-Pro Vision.
 
 [Full scorecard, per-matrix diagnostics, chart, and reproduction steps](validation/2026-12-17/README.md)
+
+## Qwen4 startup on a single NVMe drive, December 27
+
+The v2 candidate read the GPU weights and RAM table concurrently on one
+Samsung 970 EVO. The first launch took 32.7 s against 26.2 s for v1.
+
+- **S01** started the RAM table after device reads. GPU weight loading
+  recovered, but startup still took 31.0 s.
+- **S02** also capped the private RAM table loader at two 8 MiB reads.
+  Startup took 25.4 and 25.3 s. Both launches returned a correct first
+  answer within 26 s and retrieved all nine codes from the long chat.
+
+v2 ships S02 by default. Recheck on other storage layouts.
+See the [startup comparison](validation/2026-12-26/README.md#server-startup-on-one-nvme-drive)
+and [answer checks](validation/2026-12-26/QUALITY.md).

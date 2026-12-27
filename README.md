@@ -5,15 +5,24 @@
 # Qwen4 35B-A3B on a single RTX 5090
 
 Serve [mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8](https://huggingface.co/mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8)
-on one 32 GB RTX 5090 with **990,272 NVFP4 KV tokens, DFlash2 speculative
+on one 32 GB RTX 5090 with **about 990K NVFP4 KV tokens, DFlash2 speculative
 decoding, vision, and 8 concurrent streams**, packaged in Docker on
 [Hyperflare](https://github.com/NVIDIA/hyperflare-inference) (native Rust
 `flare` runtime + compiled Blackwell CUDA graphs, zero Python at serve time).
 
+**v2 reduced time to first token by 78% when branching a 74K-token chat.**
+Median time fell from 200.2 to 44.5 ms for the branch and from 36.2 to
+19.0 ms for follow-ups. Both versions retrieved all nine codes.
+See the [v2 measurements](validation/2026-12-26/README.md),
+[quality checks](validation/2026-12-26/QUALITY.md#startup-fix) and
+[upgrade steps](#upgrade-from-v1).
+
+## v1 reference results
+
 The default checkpoint merges untouched `nvidia/Qwen4-35B-NVFP4` ModelOpt W4A4
 routed experts with GPTQ-MXFP8 + ExactLeftNull attention projections from
 `ukisai/Swift-Qwen4-35B-A3B`. On one RTX 5090 at native `xhigh` with unmodified
-prompts, it retains **100% of NVIDIA NVFP4 GPQA Diamond and IFBench quality**
+prompts, v1 retained **100% of NVIDIA NVFP4 GPQA Diamond and IFBench quality**
 and **98% of Swift's token reduction** (`92%` GPQA, `104%` IFBench) while
 reaching **33.2K tok/s** cold 32K prefill, **31.3K tok/s** at 131K, and
 **1,553 tok/s** aggregate decode at `C=8`. See
@@ -27,7 +36,7 @@ evaluation, [EXPERIMENTS.md](EXPERIMENTS.md) for profiling and ablation logs,
   <img alt="Headline numbers: 990,272 NVFP4 KV tokens with vision and C=8, 33.2K peak prefill (254K in 8.90 s), 1,553 tok/s aggregate decode at C=8, 449 tok/s coding-agent decode (5.86 ms T=0 step)" src="assets/hero.light.svg">
 </picture>
 
-| | Default configuration |
+| | v1 default configuration |
 | --- | --- |
 | Checkpoint | [mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8](https://huggingface.co/mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8) (NVFP4 W4A4 experts, pre-packed MXFP8 attention, FP8 PLE, BF16 vision/shared/`lm_head`) |
 | GPU KV pool | **990,272 tokens** (`15,473` inline 144-byte NVFP4 pages, `77` snapshot slots) + **28 GiB** compressed host DRAM cache (`66,727` slots) |
@@ -40,6 +49,9 @@ evaluation, [EXPERIMENTS.md](EXPERIMENTS.md) for profiling and ablation logs,
 | Long context | **9/9** needle retrieval up to 254K; exact **500K** (`20.5 s`), **750K** (`35.0 s`), and **900K** (`45.6 s`); 248K cached follow-ups in **0.16–0.38 s** |
 | Quality, tools & reasoning (`xhigh`) | **86.74%** 4-seed GPQA Diamond (`687/792`; `5,178` mean tok); **53.17%** loose / **44.33%** strict IFBench (`6,827` mean tok); **199/200 (99.5%)** GSM8K (`27.2 s`); **9/10** tool/code eval; **6/6** strict tools (`xhigh` & `off`); **2.9849** exact-target PPL |
 | Cold start & VRAM | **~24–31 s** cold start (zero runtime JIT); **32,002 of 32,607 MiB** flat across 254K stress and 900K needle (`0` OOMs) |
+
+`T=0` labels in these results refer to the requested temperature. The default
+core samples at a minimum of 0.7. See the [sampling check](validation/2026-12-26/QUALITY.md#precision-controls).
 
 ## Requirements
 
@@ -84,6 +96,24 @@ curl http://127.0.0.1:8041/v1/chat/completions -H 'Content-Type: application/jso
   `MAX_CONCURRENCY=16` for 16-stream CUDA graphs, or `FORCE_MOE_A16=1` for
   W4A16 MoE decode + A4 prefill.
 
+### Upgrade from v1
+
+From an existing v1 checkout, rebuild the image and restart. The v2 server
+uses your existing exported core. If you set `IMAGE` manually, unset it to
+use the new default, `qwen4-hyperflare-rtx5090:v2`. If you exported for a
+different number of streams, set `MAX_CONCURRENCY` to match at startup.
+
+```bash
+git fetch origin tag v2
+git switch --detach v2
+./build.sh
+./stop.sh
+./start.sh
+```
+
+To roll back, stop the server, switch to the `v1` tag and run `./start.sh`
+with the original image.
+
 ## API notes
 
 - **Reasoning:** On by default (`message.reasoning_content` +
@@ -96,8 +126,10 @@ curl http://127.0.0.1:8041/v1/chat/completions -H 'Content-Type: application/jso
 - **Tools:** OpenAI `tool_calls` with `"strict": true` grammar support on
   Qwen4's special delimiters (`Hyperflare #982`, verified `6/6` at both `xhigh`
   and `off`).
-- **Sampling:** Core defaults are `temperature: 1.0`, `top_p: 0.95`,
-  `top_k: 20`; pass `temperature: 0.0` for greedy decoding.
+- **Sampling:** The default export uses `temperature: 1.0`, `top_p: 0.95`
+  and `top_k: 20`. Its allowed temperature range is 0.7 to 1.0. Hyperflare
+  clamps a request for zero to 0.7, so the output is still sampled.
+  Check `data[0].flare.sampling_ranges` in `GET /v1/models` for your core.
 - **Prefix cache & metrics:** `usage.prompt_tokens_details.cached_tokens`
   reports GPU + DRAM hits; pass `stream_options: {"include_usage": true}` when
   streaming. `GET /health` returns `{"status":"ok"}` and `GET /metrics` exposes
@@ -105,7 +137,8 @@ curl http://127.0.0.1:8041/v1/chat/completions -H 'Content-Type: application/jso
 
 ## Benchmarks
 
-All results below are for `mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8` (`C=8`,
+For v2, see the [cache and startup results](validation/2026-12-26/README.md)
+and [answer checks](validation/2026-12-26/QUALITY.md). The v1 results below are for `mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8` (`C=8`,
 inline NVFP4 KV, DFlash2, vision enabled, native `xhigh`) measured on one RTX
 5090 on December 17, 2026. [scripts/charts.py](scripts/charts.py) regenerates
 all `assets/*.svg` charts from
@@ -269,6 +302,7 @@ DeltaNet layers. Thinking-off story decode holds at **294 / 297 / 312 / 305 /
 | `BIND_ADDRESS` | `127.0.0.1` | Host address to bind (`0.0.0.0` exposes to LAN) |
 | `GPU_UUID` / `GPU` | `0` | Single GPU, by UUID or index |
 | `SERVED_MODEL_ID` | `swift-qwen4-35b-a3b-nvfp4-hybrid` | Model ID advertised by `/v1/models` |
+| `MAX_CONCURRENCY` | `8` | Stream limit for the exported core. Set this to match your export. |
 | `PLE_STORAGE` | `ram` | PLE embedding table placement (`ram` or `disk`) |
 | `PREFIX_CACHE_MEM` | `32G` | Host DRAM prefix cache budget (lower on 64 GiB hosts; `0` disables) |
 | `KV_COMPRESSION` | `cpu` | Lossless KV checkpoint compression (`cpu`, `gpu`, or `off`) |
@@ -276,7 +310,7 @@ DeltaNet layers. Thinking-off story decode holds at **294 / 297 / 312 / 305 /
 | `AUTO_TRUST_LOCAL_DEV` | `1` | Auto-trust the local `local-development` signing key |
 | `RESPONSE_METRICS` | `0` | `1` adds per-request timing `metrics` for llama-swap |
 | `MIN_FREE_MIB` | `31000` | Free VRAM required before starting |
-| `EXTRA_ARGS` | empty | Extra `flare run` flags |
+| `EXTRA_ARGS` | empty | Extra `flare run` flags. Explicit values override `--max-concurrency`, `--kv-cache-limit memory` and `--kv-cache-extend off`. |
 
 ### PLE storage
 
@@ -340,17 +374,19 @@ python3 scripts/strict_tools.py http://127.0.0.1:8041 swift-qwen4-35b-a3b-nvfp4-
 
 - **Scripts:** [smoke.py](scripts/smoke.py) (7 checks),
   [strict_tools.py](scripts/strict_tools.py) (`--effort xhigh` / `off`),
-  [tool_code_eval.py](scripts/tool_code_eval.py) (10 deterministic T=0 cases),
+  [tool_code_eval.py](scripts/tool_code_eval.py) (10 fixed cases),
   [needle.py](scripts/needle.py), [bench.py](scripts/bench.py)
-  (`decode`, `prefill`, `depth_decode`, `needle`, `stress`, `concurrency`, `gsm8k`),
+  (`branch`, `decode`, `prefill`, `depth_decode`, `needle`, `stress`, `concurrency`, `gsm8k`),
   and [agentbench.py](scripts/agentbench.py).
 - **Patches:** [nvfp4_kv_cache.py](patches/nvfp4_kv_cache.py) (inline 144-byte
   NVFP4 QSA KV cache), [inference_pr736_merge.patch](patches/inference_pr736_merge.patch)
-  (VMM snapshot zeroing), `Hyperflare #982` (strict Qwen4 tool delimiters),
+  (exporter source), [defer_ram_embeddings.patch](patches/defer_ram_embeddings.patch)
+  (single-GPU startup),
   [flare_response_metrics.py](patches/flare_response_metrics.py),
   [radixark_ple_scale.py](patches/radixark_ple_scale.py), and
   [glp_residual_steering.py](patches/glp_residual_steering.py).
-- **Reports:** [2026-12-17 closure](validation/2026-12-17/README.md),
+- **Reports:** [v2 cache and startup](validation/2026-12-26/README.md),
+  [2026-12-17 closure](validation/2026-12-17/README.md),
   [2026-12-16 merges](validation/2026-12-16/README.md),
   [2026-12-15 NVIDIA](validation/2026-12-15/README.md),
   [2026-12-13 strict tools](validation/2026-12-13/README.md),
