@@ -36,7 +36,8 @@ class Client:
             payload |= {"stream": True, "stream_options": {"include_usage": True}}
         request = chat_request(self.base, payload)
         started = time.perf_counter()
-        first = last = None
+        first = last = finish_reason = None
+        done = False
         content, reasoning, usage = [], [], None
         with urllib.request.urlopen(request, timeout=timeout) as response:
             if not stream:
@@ -47,11 +48,17 @@ class Client:
                         "usage": body["usage"], "seconds": time.perf_counter() - started}
             for raw in response:
                 line = raw.decode().strip()
-                if not line.startswith("data: ") or line == "data: [DONE]":
+                if line == "data: [DONE]":
+                    done = True
+                    break
+                if not line.startswith("data: "):
                     continue
                 event = json.loads(line[6:])
+                if event.get("error") is not None:
+                    raise RuntimeError(event["error"])
                 usage = event.get("usage") or usage
                 for choice in event.get("choices", []):
+                    finish_reason = choice.get("finish_reason") or finish_reason
                     delta = choice.get("delta", {})
                     piece = (delta.get("content") or "") + (delta.get("reasoning_content") or delta.get("reasoning") or "")
                     if piece:
@@ -61,12 +68,13 @@ class Client:
                     content.append(delta.get("content") or "")
                     reasoning.append(delta.get("reasoning_content") or delta.get("reasoning") or "")
         finished = time.perf_counter()
-        assert usage, "stream ended without usage"
+        if not (done and usage and first) or finish_reason not in ("stop", "length"):
+            raise RuntimeError(f"incomplete text stream ({finish_reason=}, {done=})")
         tokens = usage["completion_tokens"]
-        decode_s = last - first if first and last else 0
+        decode_s = last - first
         return {"content": "".join(content), "reasoning_chars": len("".join(reasoning)), "usage": usage,
-                "reasoning_effort": reasoning_effort(self.model, payload),
-                "ttft_s": (first or finished) - started, "seconds": finished - started,
+                "reasoning_effort": reasoning_effort(self.model, payload), "finish_reason": finish_reason,
+                "ttft_s": first - started, "seconds": finished - started,
                 "decode_s": decode_s, "decode_tok_s": (tokens - 1) / decode_s if decode_s else None}
 
     def counters(self):
@@ -109,6 +117,81 @@ def needle_prompt(tokens, depth, seed):
     sentences: list[str] = filler(tokens, seed).split(". ")
     sentences.insert(int(len(sentences) * depth), f"The vault access code is {code}")
     return ". ".join(sentences) + "\n\nWhat is the vault access code? Reply with the number only.", code
+
+
+def cache_snapshot(client, timeout=90):
+    """Wait for asynchronous checkpoint writes before attributing a restore."""
+    busy = ("active_requests", "host_cache_outbound_in_flight", "host_cache_inbound_in_flight")
+    deadline = time.monotonic() + timeout
+    while True:
+        with urllib.request.urlopen(client.base + "/metrics", timeout=10) as response:
+            pairs = re.findall(r"^flare_(\w+) (\d+)$", response.read().decode(), re.M)
+        metrics = {name: int(value) for name, value in pairs}
+        if not any(metrics[key] for key in busy):
+            return metrics
+        if time.monotonic() >= deadline:
+            raise TimeoutError("prefix cache transfers did not finish")
+        time.sleep(0.05)
+
+
+def suite_branch(client, args):
+    """Fork a long chat after snapshot pressure, then replay the same fork."""
+    def ask(messages, expected):
+        out = client.chat(messages, 16, temperature=0.7, seed=113,
+                          chat_template_kwargs={"enable_thinking": False})
+        if out["finish_reason"] != "stop" or out["content"] != expected:
+            raise RuntimeError(f"expected {expected!r}, got {out['content']!r} ({out['finish_reason']})")
+        usage = out["usage"]
+        return {"prompt_tokens": usage["prompt_tokens"],
+                "cached_tokens": usage["prompt_tokens_details"]["cached_tokens"],
+                "completion_tokens": usage["completion_tokens"], "ttft_s": out["ttft_s"]}
+
+    start = cache_snapshot(client)
+    code = "27481359"
+    ledger = ("Ledger file A. Keep this reference for later.\n" + filler(args.prefix_tokens, 17324)
+              + f"\nThe vault access code is {code}.\nReply with just OK.")
+    history = [{"role": "user", "content": ledger}]
+    cold = ask(history, "OK")
+    if cold["cached_tokens"]:
+        raise RuntimeError("ledger already cached, restart with an empty cache")
+    history.append({"role": "assistant", "content": "OK"})
+    fork = history + [{"role": "user", "content": "What is the vault access code? Reply with only the exact number."}]
+    turns = []
+    for i in range(1, args.turns):
+        history.append({"role": "user", "content": f"Entry {i}. Mark it read by replying with just OK."})
+        turns.append(ask(history, "OK"))
+        history.append({"role": "assistant", "content": "OK"})
+    before = cache_snapshot(client)
+    branch = ask(fork, code)
+    after = cache_snapshot(client)
+    leaves = [ask(fork, code) for _ in range(args.runs)]
+    end = cache_snapshot(client)
+
+    failures = ("requests_failed_total", "requests_cancelled_total",
+                "host_cache_fetch_failed_total", "host_cache_store_failed_total")
+    completed = end["requests_completed_total"] - start["requests_completed_total"]
+    if completed != args.turns + 1 + args.runs or any(end[key] != start[key] for key in failures):
+        raise RuntimeError("unexpected traffic or failed request, use an isolated server")
+    minimum = cold["prompt_tokens"] - 64  # The last partial KV page may be recomputed.
+    if any(r["cached_tokens"] < minimum for r in turns) or before["host_cache_hits_total"] != start["host_cache_hits_total"]:
+        raise RuntimeError("expected GPU-resident appends")
+    evictions = before["snapshot_evictions_total"] - start["snapshot_evictions_total"]
+    inbound = after["host_cache_bytes_in_total"] - before["host_cache_bytes_in_total"]
+    hits = after["host_cache_hits_total"] - before["host_cache_hits_total"]
+    reused = after["host_cache_reused_tokens_total"] - before["host_cache_reused_tokens_total"]
+    if evictions <= 0 or inbound <= 0 or hits != 1 or reused != branch["cached_tokens"] or reused < minimum:
+        raise RuntimeError("no verified host restore of the ledger, check Selene and increase --turns")
+    if (end["host_cache_hits_total"] != after["host_cache_hits_total"]
+            or any(r["cached_tokens"] != r["prompt_tokens"] for r in leaves)):
+        raise RuntimeError("expected GPU-resident replay")
+    result = {"cold": cold, "turns": turns, "branch": branch, "replays": leaves,
+              "snapshot_evictions": evictions, "host_bytes_in": inbound,
+              "cached_page_delta": after["cached_kv_pages"] - before["cached_kv_pages"],
+              "host_bytes_used": before["host_cache_memory_bytes"],
+              "append_median_s": statistics.median(r["ttft_s"] for r in turns),
+              "replay_median_s": statistics.median(r["ttft_s"] for r in leaves)}
+    print(json.dumps({k: v for k, v in result.items() if k not in ("turns", "replays")}), flush=True)
+    return result
 
 
 def suite_decode(client, args):
@@ -271,6 +354,8 @@ def main():
     parser.add_argument("--model", default="swift-qwen4-35b-a3b-nvfp4-hybrid")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--turns", type=int, default=96, help="Chat turns before the branch benchmark forks")
+    parser.add_argument("--prefix-tokens", type=int, default=73728, help="Approximate branch ledger size")
     parser.add_argument("--temperature", type=float, help="Override decode sampling temperature")
     parser.add_argument("--max-tokens", type=int, default=1024)
     parser.add_argument("--sizes", type=int, nargs="+",
@@ -284,11 +369,14 @@ def main():
     args = parser.parse_args()
     if args.temperature is not None and args.suite != "decode":
         parser.error("--temperature applies only to decode")
+    if args.suite == "branch" and (args.turns < 2 or args.runs < 1 or args.prefix_tokens < 64):
+        parser.error("branch requires at least two turns, one replay and 64 prefix tokens")
     client = Client(args.base_url, args.model)
     started = time.time()
     result = globals()["suite_" + args.suite](client, args)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    effort = {"prefill": "off", "depth_decode": "off", "stress": "mixed"}.get(args.suite, reasoning_effort(args.model))
+    effort = {"branch": "off", "prefill": "off", "depth_decode": "off", "stress": "mixed"}.get(
+        args.suite, reasoning_effort(args.model))
     args.output.write_text(json.dumps({"suite": args.suite, "label": args.label, "started_unix": started,
                                        "reasoning_effort": effort, "duration_s": time.time() - started, **result}, indent=1) + "\n")
 
