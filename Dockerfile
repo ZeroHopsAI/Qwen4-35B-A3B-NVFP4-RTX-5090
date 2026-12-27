@@ -69,23 +69,17 @@ RUN --mount=type=cache,id=hyperflare-cargo-home,target=/cargo-cache,sharing=lock
     uv build --wheel --out-dir /out/wheels /opt/hyperflare-inference/heliopause
 
 
-FROM hyperflare-src AS flare-builder
+# Pin the server independently so v1 exports remain reusable.
+FROM rust-base AS flare-builder
 
-# Backport Hyperflare #982 for Qwen4 strict tool-call delimiters.
-ARG HYPERFLARE_PR982_REV=ecf60177bfc7f8095ccb26391f146506d8ace12e
-RUN cd /opt/hyperflare-inference \
-    && git fetch origin "${HYPERFLARE_PR982_REV}" \
-    && git show --format= "${HYPERFLARE_PR982_REV}" | git apply
-
-COPY patches/flare_response_metrics.py /opt/patches/flare_response_metrics.py
-
-# Build native Rust `flare` binary (Helios runtime, zero Python dependency at serve time)
+ADD https://github.com/NVIDIA/hyperflare-inference.git#682c094734b3d4df6addc0208d918a8b268be00c /opt/hyperflare-inference
+COPY patches/flare_response_metrics.py patches/defer_ram_embeddings.patch /opt/patches/
 RUN --mount=type=cache,id=hyperflare-cargo-home,target=/cargo-cache,sharing=locked \
-    --mount=type=cache,id=flare-target,target=/tmp/flare-target \
-    python3 /opt/patches/flare_response_metrics.py \
-    && CARGO_HOME=/cargo-cache \
-       CARGO_TARGET_DIR=/tmp/flare-target \
-       cargo build --release --manifest-path /opt/hyperflare-inference/flare-cli/Cargo.toml \
+    --mount=type=tmpfs,target=/tmp/flare-target \
+    git -C /opt/hyperflare-inference apply /opt/patches/defer_ram_embeddings.patch \
+    && python3 /opt/patches/flare_response_metrics.py \
+    && CARGO_HOME=/cargo-cache CARGO_TARGET_DIR=/tmp/flare-target \
+       cargo build --locked --release --manifest-path /opt/hyperflare-inference/flare-cli/Cargo.toml --bin flare \
     && install -Dm755 /tmp/flare-target/release/flare /out/flare
 
 

@@ -1,0 +1,60 @@
+--- a/helios/src/runtime_core/model.rs
++++ b/helios/src/runtime_core/model.rs
+@@ -2029,6 +2029,14 @@
+             }
+             let engram_loaded_bytes = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+             let mut engram_group_plans = engram_group_plans;
++            // On the recipe's single NVMe, load the RAM table after device reads
++            // and overlap it with kernel and graph setup. Two 8 MiB readers keep
++            // the same 16 MiB in flight as the original four 4 MiB readers.
++            let delay_ram_tables = has_engram
++                && devices.len() == 1
++                && !any_integrated
++                && !embedding_table_shared
++                && embedding_table_storage == crate::engram::Storage::Ram;
+             let spawn_engram_loader = |engram_groups: &mut Vec<(crate::engram::Index, Vec<usize>)>,
+                                        group_plans: &mut Vec<Vec<crate::engram::TableStoragePlan>>,
+                                        tokens_vec: &[usize]|
+@@ -2066,11 +2074,13 @@
+                     .zip(std::mem::take(group_plans))
+                     .zip(tokens_vec.iter().copied())
+                     .collect();
+-                let group_readers =
+-                    (crate::engram::MAX_LOAD_READERS / groups.len().max(1)).max(1);
+-                let loader_budget = std::sync::Arc::new(crate::engram::LoaderBudget::new(
+-                    crate::engram::MAX_LOAD_READERS,
+-                ));
++                let readers = if delay_ram_tables {
++                    2
++                } else {
++                    crate::engram::MAX_LOAD_READERS
++                };
++                let group_readers = (readers / groups.len().max(1)).max(1);
++                let loader_budget = std::sync::Arc::new(crate::engram::LoaderBudget::new(readers));
+                 let handle = thread::Builder::new()
+                     .name("flare-engram-load".into())
+                     .spawn(move || {
+@@ -2253,11 +2263,7 @@
+                     host_bytes as f64 / (1u64 << 30) as f64,
+                 ));
+             }
+-            // Spawn the background Engram loader only after all fixed `Memory::Device` and
+-            // `Memory::MappedHost` VAs are claimed and unified-DRAM `allocate_device()`
+-            // headroom checks have completed, while keeping full overlap with device/host
+-            // payload loading, mapped-host pre-faulting, kernel loading, and graph preparation.
+-            if has_engram {
++            if has_engram && !delay_ram_tables {
+                 engram_loader =
+                     spawn_engram_loader(&mut engram, &mut engram_group_plans, &engram_tokens)?;
+             }
+@@ -2330,6 +2336,10 @@
+                     rank.record_unready_tables(tables.unready_spans);
+                     Ok(())
+                 })?;
++            }
++            if delay_ram_tables {
++                engram_loader =
++                    spawn_engram_loader(&mut engram, &mut engram_group_plans, &engram_tokens)?;
+             }
+             // A changing embedding staging size, shared DRAM, or coordinated prefix-pool
+             // registration can change the budget between catalogs. Those paths size a cold load.

@@ -52,7 +52,19 @@ ARGS=(run "$CORE_REL"
   --scheduler-policy "$SCHEDULER_POLICY"
   --no-advertise)
 
-[[ -z "${EXTRA_ARGS:-}" ]] || { read -ra EXTRA <<< "$EXTRA_ARGS"; ARGS+=("${EXTRA[@]}"); }
+# Automatic sizing can reload the weights and settle on only two streams.
+read -ra EXTRA <<< "${EXTRA_ARGS:-}"
+add_default() {
+  local arg
+  for arg in "${EXTRA[@]}"; do
+    [[ "$arg" == "$1" || "$arg" == "$1="* ]] && return 0
+  done
+  ARGS+=("$1" "$2")
+}
+add_default --max-concurrency "${MAX_CONCURRENCY:-8}"
+add_default --kv-cache-limit memory
+add_default --kv-cache-extend off
+ARGS+=("${EXTRA[@]}")
 
 exec docker run --rm --name "qwen4-35b-a3b-$PORT-$$" \
   --label "qwen4.port=$PORT" --label "qwen4.client-pid=$$" \

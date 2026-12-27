@@ -14,12 +14,12 @@ t = encode_p.read_text()
 if "FLARE_RESPONSE_METRICS" not in t:
     edits = [
         (
-            "    text_format: Option<Value>,\n    incomplete_item: Option<usize>,\n}",
-            "    text_format: Option<Value>,\n    incomplete_item: Option<usize>,\n    started_at: std::time::Instant,\n    first_token_at: Option<std::time::Instant>,\n    finished_at: Option<std::time::Instant>,\n}",
+            "    incomplete_item: Option<usize>,",
+            "    incomplete_item: Option<usize>,\n    started_at: std::time::Instant,\n    first_token_at: Option<std::time::Instant>,\n    finished_at: Option<std::time::Instant>,",
         ),
         (
-            "            text_format: None,\n            incomplete_item: None,\n        }",
-            "            text_format: None,\n            incomplete_item: None,\n            started_at: std::time::Instant::now(),\n            first_token_at: None,\n            finished_at: None,\n        }",
+            "            incomplete_item: None,",
+            "            incomplete_item: None,\n            started_at: std::time::Instant::now(),\n            first_token_at: None,\n            finished_at: None,",
         ),
         (
             "    /// Count raw generated tokens before text decoding can merge or hide them.\n    pub fn observe_generated_token(&mut self, index: usize) {\n        self.usage[index].generated += 1;\n    }",
