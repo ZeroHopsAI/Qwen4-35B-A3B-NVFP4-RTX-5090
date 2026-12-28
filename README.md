@@ -15,8 +15,8 @@ vision, and eight concurrent streams. The Docker image runs
 time to first token (TTFT) by **78%** when branching a 74K-token chat
 (**200.2 → 44.5 ms**) and cuts follow-up TTFT from **36.2 → 19.0 ms**.
 The single-NVMe startup fix brings median startup to **25.4 s**.
-See the [v2 measurements](validation/2026-12-26/README.md), [quality checks](validation/2026-12-26/QUALITY.md#startup-fix),
-[upgrade steps](#upgrading), and [changelog](CHANGELOG.md).
+See the [v2 release](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/releases/tag/v2),
+[upgrade steps](#upgrading), and [all releases](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/releases).
 
 ## Overview
 
@@ -31,7 +31,7 @@ See the [v2 measurements](validation/2026-12-26/README.md), [quality checks](val
 | Startup & VRAM | **25.4 s** median v2 cold start (zero runtime JIT), **32,002 / 32,607 MiB** flat VRAM in v1 stress tests, and **19.1 GiB** RAM PLE table (`PLE_STORAGE=ram`) |
 | Features | Reasoning (`reasoning_effort`, recommend `xhigh`), strict tools (`6/6`), multi-image vision, GPU + DRAM prefix cache, optional Cyber GLP steering (`CYBER_GLP=1`) |
 
-Throughput and quality figures use the [unchanged v1 core](validation/2026-12-17/README.md). Hyperflare clamps requested `T=0` to the core's [0.7 minimum](validation/2026-12-26/QUALITY.md#precision-controls).
+Throughput and quality figures use the unchanged [v1 core](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/releases/tag/v1). Hyperflare clamps requested `T=0` to the core's 0.7 minimum.
 
 ## Requirements
 
@@ -143,7 +143,7 @@ Set `"core_parameters": {"steering_scale": 0.5}` per request in `[0.0, 1.0]` (`0
 | Cold startup on one NVMe | 26.1 s | **25.4 s** |
 
 The startup comparison used a separate signed core with 997,568 KV tokens.
-See the [v2 run conditions](validation/2026-12-26/README.md) and [answer checks](validation/2026-12-26/QUALITY.md).
+See the [v2 release](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/releases/tag/v2) for run conditions and answer checks.
 
 ### v1 core throughput and quality
 
@@ -164,16 +164,14 @@ See the [v2 run conditions](validation/2026-12-26/README.md) and [answer checks]
 | Tool/code, smoke, and strict tools | **9/10** tool/code, **7/7** smoke, **6/6** strict at `xhigh` and `off` |
 | Needle retrieval, 32K / 131K / 254K | **9/9 exact**, mean 1.11 / **4.31** / 9.04 s |
 
-See the [December 17 evaluation](validation/2026-12-17/README.md) and [v1 release measurements](CHANGELOG.md#v1--initial-tagged-release).
+See the [v1 release](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/releases/tag/v1) for the full quality evaluation and [GitHub Issues](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/issues) for experiments.
 
 ## How it fits in 32 GB
 
 - **22.88 GiB** of GPU weights. The **19.1 GiB** FP8 PLE n-gram table stays in host RAM by default.
 - **1.87 GiB** for kernels, static buffers, and 57 CUDA graphs (2,301 functions).
 - **6.50 GiB** of inline NVFP4 KV cache (144 bytes per QSA token-head) for 990,272 tokens and 77 snapshots, backed by **28 GiB** of compressed host cache.
-- **0.59 GiB** of VRAM headroom in the [recorded budget](validation/2026-12-08/bench/configs.json).
-
-See [EXPERIMENTS.md](EXPERIMENTS.md) for profiling and ablations and [WATCHLIST.md](WATCHLIST.md) for tracked upstream work.
+- **0.59 GiB** of VRAM headroom.
 
 ## Validation
 
@@ -182,7 +180,7 @@ python3 scripts/smoke.py http://127.0.0.1:8041 swift-qwen4-35b-a3b-nvfp4-hybrid
 python3 scripts/strict_tools.py http://127.0.0.1:8041 swift-qwen4-35b-a3b-nvfp4-hybrid
 ```
 
-See the [validation guide](docs/validation.md) for all suites, patches, and dated reports.
+See the [validation guide](docs/validation.md) for benchmark suites and patch descriptions.
 
 ## License
 

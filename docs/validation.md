@@ -3,7 +3,6 @@
 Run the serving checks against a running server. The examples in the
 [README](../README.md#validation) use the default local address and model ID.
 Record the image, exported core, request settings, and GPU when comparing runs.
-For branch restores and startup, follow the [v2 reproduction steps](../validation/2026-12-26/README.md#reproduce-the-comparison).
 
 ## Scripts
 
@@ -28,17 +27,8 @@ For branch restores and startup, follow the [v2 reproduction steps](../validatio
 | [radixark_ple_scale.py](../patches/radixark_ple_scale.py) | Accepts the FP32 scalar scale used by RadixArk's FP8 PLE table. |
 | [glp_residual_steering.py](../patches/glp_residual_steering.py) | Exports optional 8,192-dimensional Cyber GLP residual steering after layers 1–39 and binds the request scale. Prefix cache entries are isolated by scale. |
 
-## Reports
+## Release notes and experiments
 
-| Date | Report |
-| --- | --- |
-| 2026-12-26 | [v2 cache and startup](../validation/2026-12-26/README.md) and [answer and precision checks](../validation/2026-12-26/QUALITY.md) |
-| 2026-12-17 | [Default hybrid evaluation](../validation/2026-12-17/README.md) and [saved serving benchmark JSON](../validation/2026-12-17/bench/mxfp0-default) |
-| 2026-12-16 | [NVIDIA and Swift merges](../validation/2026-12-16/README.md), [recalibration](../validation/2026-12-16/recalibration.md), and [wider calibration](../validation/2026-12-16/wider-calibration.md) |
-| 2026-12-15 | [NVIDIA and JMNI timing and gateway checks](../validation/2026-12-15/README.md) |
-| 2026-12-13 | [Strict tools and speed experiments](../validation/2026-12-13/README.md) |
-| 2026-12-12 | [Swift and JMNI comparison](../validation/2026-12-12/README.md) and [ThinkingCap retest](../validation/2026-12-12/thinkingcap.md) |
-| 2026-12-10 | [JMNI NVFP4 KV and eight-stream results](../validation/2026-12-10/README.md) |
-
-See the [changelog](../CHANGELOG.md) for release history and
-[experiments](../EXPERIMENTS.md) for profiling and ablations.
+See [GitHub Releases](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/releases)
+for release benchmark summaries and [GitHub Issues](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/issues)
+for experiment logs and ablations.
