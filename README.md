@@ -173,6 +173,8 @@ See the [December 17 evaluation](validation/2026-12-17/README.md) and [v1 releas
 - **6.50 GiB** of inline NVFP4 KV cache (144 bytes per QSA token-head) for 990,272 tokens and 77 snapshots, backed by **28 GiB** of compressed host cache.
 - **0.59 GiB** of VRAM headroom in the [recorded budget](validation/2026-12-08/bench/configs.json).
 
+See [EXPERIMENTS.md](EXPERIMENTS.md) for profiling and ablations and [WATCHLIST.md](WATCHLIST.md) for tracked upstream work.
+
 ## Validation
 
 ```bash
@@ -182,20 +184,9 @@ python3 scripts/strict_tools.py http://127.0.0.1:8041 swift-qwen4-35b-a3b-nvfp4-
 
 See the [validation guide](docs/validation.md) for all suites, patches, and dated reports.
 
-## Files and license
+## License
 
-| Path | Purpose |
-| --- | --- |
-| [Dockerfile](Dockerfile), [config.sh](config.sh) | Pinned build and defaults |
-| [build.sh](build.sh), [export.sh](export.sh), [install.sh](install.sh) | Build the image, fetch weights, and export the core |
-| [serve.sh](serve.sh), [start.sh](start.sh), [stop.sh](stop.sh) | Run in the foreground or manage the background server |
-| [patches/](patches), [scripts/](scripts) | Build patches and validation tools |
-| [docs/validation.md](docs/validation.md), [validation/](validation) | Test guide and dated evidence |
-| [EXPERIMENTS.md](EXPERIMENTS.md), [CHANGELOG.md](CHANGELOG.md), [WATCHLIST.md](WATCHLIST.md) | Ablations, release history, and upstream tracking |
-
-Credit goes to [Qwen](https://huggingface.co/Qwen/Qwen4-35B-A3B), [NVIDIA](https://huggingface.co/nvidia/Qwen4-35B-NVFP4),
-[UkisAI](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B), [Adrien Brault](https://huggingface.co/AdrienBrault/Swift-Qwen4-35B-A3B-NVFP4A16-4o6),
-[JMNI-Labs](https://huggingface.co/JMNI-Labs/Qwen4-35B-A3B-NVFP4-Hybrid), [RadixArk](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2),
-[Matt Suiche](https://huggingface.co/msuiche/Qwen4-35B-A3B-msuiche-cyber-GLP-L39), and Local Inference Lab ([recipes](https://github.com/local-inference-lab/hyperflare-recipes) and [FlashInfer](https://github.com/local-inference-lab/flashinfer)).
-
-The recipe code uses the [MIT License](LICENSE). Weights and exported cores remain subject to their upstream licenses, including Apache-2.0 for Qwen4, NVIDIA NVFP4, Swift, and the default mxfp0 checkpoint.
+The recipe code uses the [MIT License](LICENSE). Weights and exported cores
+remain subject to their upstream licenses, including Apache 2.0 for Qwen4,
+NVIDIA NVFP4, Swift, and the default mxfp0 checkpoint. See
+[CREDITS.md](CREDITS.md) for upstream projects and contributors.
