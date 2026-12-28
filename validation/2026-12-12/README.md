@@ -163,13 +163,13 @@ Swift MXFP8 took 411.5 seconds and stock took 554.0 seconds.
 ## Setup and controls
 
 - Single RTX 5090 32 GB, TP/PP/DP 1. Pinned `main-20261209-nvfp4-kv` image, concurrency 8, prefill chunk 4,096, 28 GiB host prefix cache, DFlash2, seven draft tokens and NVFP4 KV. The [configuration](../../config.sh) pins all three checkpoints. JMNI ran on isolated port 8045 for this comparison.
-- [Swift NVFP4A16](https://huggingface.co/AdrienBrault/Swift-Qwen4-35B-A3B-NVFP4A16-4o6/tree/d2c6c8247b3f24f76fe19ed5aec0163b42a4b06b) passed all 75 published checksums. Both exports completed with prepopulated compiler caches. Repeating installation reused the correct core for each profile. The [MXFP8 patch](../../patches/swift_mxfp8.patch) converts 130 GDN and QSA projections at export. Stock uses W4A4 experts and checkpoint MXFP8.
+- [Swift NVFP4A16](https://huggingface.co/AdrienBrault/Swift-Qwen4-35B-A3B-NVFP4A16-4o6/tree/d2c6c8247b3f24f76fe19ed5aec0163b42a4b06b) passed all 75 published checksums. Both exports completed with prepopulated compiler caches. Repeating installation reused the correct core for each profile. The [MXFP8 patch](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/blob/18f2413ff5610e799ae4b1e5bbc2bca3a032eea4/patches/swift_mxfp8.patch) converts 130 GDN and QSA projections at export. Stock uses W4A4 experts and checkpoint MXFP8.
 - Comparing the two Swift exports on 1,331 teacher-forced steps with at most 24 uncached tokens per step on both profiles yielded 95.94% top-1 agreement, mean KL 0.02695 and -0.309% shared perplexity change for MXFP8. These are plain completion probes independent of chat effort. Both use the same quantized experts.
 - The effort probe sent the same short prompt in sequence. Omitting effort reused all 37 prompt tokens from `high`. Explicit `xhigh` used 38 tokens, all reused with the template's `xhigh` setting. This held on all three profiles. Every thinking-enabled chat in the new comparison sent top-level `reasoning_effort` explicitly. Intentional controls keep thinking disabled for prefill, depth decode, the last stress request and designated smoke and greedy probes.
 
 ### Repeating the coding test
 
-Run from the repository root with one [profile](../../README.md#try-swift-qwen4) installed and the GPU idle. Set `SOURCE_DIR` to the same vLLM `v1` directory for all runs. Repeat with `swift`, `swift-mxfp8-glp` and `jmni` in place of `swift-mxfp8`. Each subshell uses the profile defaults and writes results outside the checkout.
+Run from the archived checkout root with one [profile](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/blob/18f2413ff5610e799ae4b1e5bbc2bca3a032eea4/README.md#try-swift-qwen4) installed and the GPU idle. Set `SOURCE_DIR` to the same vLLM `v1` directory for all runs. Repeat with `swift`, `swift-mxfp8-glp` and `jmni` in place of `swift-mxfp8`. Each subshell uses the profile defaults and writes results outside the checkout.
 
 ```bash
 (

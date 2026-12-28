@@ -4,104 +4,65 @@
 
 # Qwen4 35B-A3B on a single RTX 5090
 
-Serve [mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8](https://huggingface.co/mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8)
-on one 32 GB RTX 5090 with **about 990K NVFP4 KV tokens, DFlash2 speculative
-decoding, vision, and 8 concurrent streams**, packaged in Docker on
-[Hyperflare](https://github.com/NVIDIA/hyperflare-inference) (native Rust
-`flare` runtime + compiled Blackwell CUDA graphs, zero Python at serve time).
+[mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8](https://huggingface.co/mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8)
+combines untouched NVIDIA NVFP4 W4A4 routed experts with GPTQ-MXFP8/ExactLeftNull Swift attention.
+On one 32 GB RTX 5090 it serves about 990K NVFP4 KV tokens with DFlash2 speculative decoding,
+vision, and eight concurrent streams. The Docker image runs
+[Hyperflare](https://github.com/NVIDIA/hyperflare-inference) with the native Rust
+`flare` runtime, compiled Blackwell CUDA graphs, and zero Python at serve time.
 
-**v2 reduced time to first token by 78% when branching a 74K-token chat.**
-Median time fell from 200.2 to 44.5 ms for the branch and from 36.2 to
-19.0 ms for follow-ups. Both versions retrieved all nine codes.
-See the [v2 measurements](validation/2026-12-26/README.md),
-[quality checks](validation/2026-12-26/QUALITY.md#startup-fix) and
-[upgrade steps](#upgrade-from-v1).
+**v2 is the default.** Reusing GPU KV pages and rendered chat prefixes cuts
+time to first token (TTFT) by **78%** when branching a 74K-token chat
+(**200.2 → 44.5 ms**) and cuts follow-up TTFT from **36.2 → 19.0 ms**.
+The single-NVMe startup fix brings median startup to **25.4 s**.
+See the [v2 measurements](validation/2026-12-26/README.md), [quality checks](validation/2026-12-26/QUALITY.md#startup-fix),
+[upgrade steps](#upgrading), and [changelog](CHANGELOG.md).
 
-## v1 reference results
+## At a glance
 
-The default checkpoint merges untouched `nvidia/Qwen4-35B-NVFP4` ModelOpt W4A4
-routed experts with GPTQ-MXFP8 + ExactLeftNull attention projections from
-`ukisai/Swift-Qwen4-35B-A3B`. On one RTX 5090 at native `xhigh` with unmodified
-prompts, v1 retained **100% of NVIDIA NVFP4 GPQA Diamond and IFBench quality**
-and **98% of Swift's token reduction** (`92%` GPQA, `104%` IFBench) while
-reaching **33.2K tok/s** cold 32K prefill, **31.3K tok/s** at 131K, and
-**1,553 tok/s** aggregate decode at `C=8`. See
-[validation/2026-12-17/README.md](validation/2026-12-17/README.md) for the full
-evaluation, [EXPERIMENTS.md](EXPERIMENTS.md) for profiling and ablation logs,
-[CHANGELOG.md](CHANGELOG.md) for release history, and
-[WATCHLIST.md](WATCHLIST.md) for tracked upstream work.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/hero.dark.svg">
-  <img alt="Headline numbers: 990,272 NVFP4 KV tokens with vision and C=8, 33.2K peak prefill (254K in 8.90 s), 1,553 tok/s aggregate decode at C=8, 449 tok/s coding-agent decode (5.86 ms T=0 step)" src="assets/hero.light.svg">
-</picture>
-
-| | v1 default configuration |
+| | Default (`v2`) |
 | --- | --- |
-| Checkpoint | [mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8](https://huggingface.co/mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8) (NVFP4 W4A4 experts, pre-packed MXFP8 attention, FP8 PLE, BF16 vision/shared/`lm_head`) |
-| GPU KV pool | **990,272 tokens** (`15,473` inline 144-byte NVFP4 pages, `77` snapshot slots) + **28 GiB** compressed host DRAM cache (`66,727` slots) |
-| Concurrency | **Up to 8 streams** default (**1,553 tok/s** aggregate, `211 tok/s` per stream, `0.11 s` TTFT p50) |
-| Vision | **Enabled** (multi-image, cached multimodal prefixes, M-RoPE aligned in DFlash2) |
-| Prefill | **33.2K tok/s** at 32K (`0.99 s`), **31.3K tok/s** at 131K (`4.18 s`), **28.6K tok/s** at 254K (`8.90 s`) |
-| Single-stream decode (`C=1`) | **355 prose / 510 code / 855 reasoning** tok/s (`T=0`: `374 / 533 / 902` at `5.86–6.27 ms/step`) |
-| Coding-agent decode (`8K / 32K / 100K`) | **515 / 443 / 412 tok/s** (**449 tok/s** pooled across 30 turns on `vllm/v1`) |
-| Depth decode (`1K -> 500K`, thinking off) | **294 / 297 / 312 / 305 / 280 / 215 tok/s** |
-| Long context | **9/9** needle retrieval up to 254K; exact **500K** (`20.5 s`), **750K** (`35.0 s`), and **900K** (`45.6 s`); 248K cached follow-ups in **0.16–0.38 s** |
-| Quality, tools & reasoning (`xhigh`) | **86.74%** 4-seed GPQA Diamond (`687/792`; `5,178` mean tok); **53.17%** loose / **44.33%** strict IFBench (`6,827` mean tok); **199/200 (99.5%)** GSM8K (`27.2 s`); **9/10** tool/code eval; **6/6** strict tools (`xhigh` & `off`); **2.9849** exact-target PPL |
-| Cold start & VRAM | **~24–31 s** cold start (zero runtime JIT); **32,002 of 32,607 MiB** flat across 254K stress and 900K needle (`0` OOMs) |
+| Engine | Hyperflare (`flare` Rust runtime, compiled Blackwell CUDA graphs, zero Python at serve time) |
+| Checkpoint | `mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8` + `RadixArk/Qwen4-35B-A3B-Dflash2` (~43 GB weights) |
+| Context & KV cache | **990,272** GPU NVFP4 KV tokens (`15,473` pages, 144 bytes per QSA token-head, `77` snapshots) + **28 GiB** compressed host DRAM cache (`66,727` slots). Exact retrieval tested to **900K**. |
+| Single-stream decode | **355** prose / **510** code / **855** reasoning tok/s (`C=1`, `T=1.0`, v1 core). Coding-agent decode pooled **449 tok/s** across 8K–100K. |
+| Cold prefill | **33.2K tok/s** at 32K (`0.99 s`), **31.3K** at 131K (`4.18 s`), **28.6K** at 254K (`8.90 s`) |
+| Concurrency | **8 streams** by default (**1,553 tok/s** aggregate, **211 tok/s** per stream, `0.11 s` TTFT p50) |
+| Startup & VRAM | **25.4 s** median v2 cold start (zero runtime JIT), **32,002 / 32,607 MiB** flat VRAM in v1 stress tests, and **19.1 GiB** RAM PLE table (`PLE_STORAGE=ram`) |
+| Features | Reasoning (`reasoning_effort`, recommend `xhigh`), strict tools (`6/6`), multi-image vision, GPU + DRAM prefix cache, optional Cyber GLP steering (`CYBER_GLP=1`) |
 
-`T=0` labels in these results refer to the requested temperature. The default
-core samples at a minimum of 0.7. See the [sampling check](validation/2026-12-26/QUALITY.md#precision-controls).
+Throughput and quality figures use the [unchanged v1 core](validation/2026-12-17/README.md). Hyperflare clamps requested `T=0` to the core's [0.7 minimum](validation/2026-12-26/QUALITY.md#precision-controls).
 
 ## Requirements
 
-- One dedicated 32 GB NVIDIA Blackwell GPU (RTX 5090, SM120; tested headless on
-  driver `595.99.02`, CUDA 13.2). `serve.sh` requires `31,000 MiB` free VRAM.
-- At least **64 GiB of host RAM** (125 GiB recommended): the FP8 PLE n-gram
-  table uses ~19.1 GiB in RAM (`PLE_STORAGE=ram`) and the host prefix cache
-  defaults to `PREFIX_CACHE_MEM=32G` (lower to `16G`/`8G` on 64 GiB hosts or
-  use [disk-backed PLE](#ple-storage)).
-- Docker with the NVIDIA Container Toolkit (`docker run --gpus`). `export.sh`
-  and `serve.sh` pass `--security-opt seccomp=unconfined --ulimit memlock=-1:-1`
-  for Hyperflare's `io_uring` loader and pinned host tables.
-- About **110 GB of free disk** (43 GB weights + 45 GB exported core + Docker
-  image and kernel caches).
+- One dedicated 32 GB RTX 5090 (SM120), tested on driver `595.112.07` with v2. Startup requires `31,000 MiB` free VRAM.
+- At least 64 GiB host RAM. 125 GiB is recommended for `PLE_STORAGE=ram` and `PREFIX_CACHE_MEM=32G`. On 64 GiB hosts, lower the prefix cache budget or use [disk-backed PLE](#ple-storage).
+- Docker and NVIDIA Container Toolkit. The launchers pass `--security-opt seccomp=unconfined` and `--ulimit memlock=-1:-1` for `io_uring` and pinned host tables.
+- About 110 GB free disk for weights (~43 GB), the exported core (~45 GB), and Docker and kernel caches.
 
 ## Quick start
 
 ```bash
-./install.sh          # build image, download & verify weights, export native GPU core (one-time)
-./start.sh            # serve on 127.0.0.1:8041 in the background (~24-31 s startup)
-curl http://127.0.0.1:8041/v1/chat/completions -H 'Content-Type: application/json' -d '{
-  "model": "swift-qwen4-35b-a3b-nvfp4-hybrid",
-  "reasoning_effort": "xhigh",
-  "messages": [{"role": "user", "content": "Explain B-trees in two sentences."}],
-  "max_tokens": 4096
-}'
+./install.sh
+./start.sh
+curl http://127.0.0.1:8041/v1/chat/completions \
+  -H 'Content-Type: application/json' -d '{
+    "model": "swift-qwen4-35b-a3b-nvfp4-hybrid",
+    "reasoning_effort": "xhigh",
+    "messages": [{"role": "user", "content": "Explain B-trees in two sentences."}],
+    "max_tokens": 4096
+  }'
 ./stop.sh
 ```
 
-- **Send `"reasoning_effort": "xhigh"`** in chat requests to match UkisAI's
-  Swift token-reduction protocol (the shared Qwen4 chat template defaults to
-  `high`).
-- **One-time export:** `./install.sh` builds the Rust `flare` binary and pinned
-  Python prep stack, fetches `mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8` and
-  `RadixArk/Qwen4-35B-A3B-Dflash2` into `~/models` (using Xet via bundled
-  `hf-xet`; set `HF_HUB_DISABLE_XET=1` if your network blocks Xet), and writes
-  the reusable core to `~/.cache/flare-mxfp0-qwen4` (~15–20 min on a cold cache).
-- **Every start after that:** `./start.sh` (or foreground `./serve.sh` for
-  supervisors like llama-swap or systemd) loads the precompiled core in
-  **~24–31 seconds** with zero Python and zero JIT.
-- **Export options:** Set `KV_FORMAT=fp8` for calibrated FP8 KV pages,
-  `MAX_CONCURRENCY=16` for 16-stream CUDA graphs, or `FORCE_MOE_A16=1` for
-  W4A16 MoE decode + A4 prefill.
+- The one-time install fetches pinned weights into `~/models` and exports the reusable core to `~/.cache/flare-mxfp0-qwen4` (about 15–20 min on a cold cache). Set `HF_HUB_DISABLE_XET=1` if your network blocks Xet.
+- Use `./serve.sh` for foreground operation under a supervisor such as systemd.
+- At export, use `KV_FORMAT=fp8` for calibrated FP8 KV, `MAX_CONCURRENCY=16` for 16 streams, or `FORCE_MOE_A16=1` for W4A16 MoE decode and A4 prefill.
 
-### Upgrade from v1
+### Upgrading
 
-From an existing v1 checkout, rebuild the image and restart. The v2 server
-uses your existing exported core. If you set `IMAGE` manually, unset it to
-use the new default, `qwen4-hyperflare-rtx5090:v2`. If you exported for a
-different number of streams, set `MAX_CONCURRENCY` to match at startup.
+v2 reuses your v1 exported core. If you set `IMAGE` manually, unset it to use
+`qwen4-hyperflare-rtx5090:v2`. Set `MAX_CONCURRENCY` at startup to match your export.
 
 ```bash
 git fetch origin tag v2
@@ -111,311 +72,130 @@ git switch --detach v2
 ./start.sh
 ```
 
-To roll back, stop the server, switch to the `v1` tag and run `./start.sh`
-with the original image.
+To roll back, stop the server, switch to the `v1` tag, and run `./start.sh` with the original image.
 
 ## API notes
 
-- **Reasoning:** On by default (`message.reasoning_content` +
-  `usage.completion_tokens_details.reasoning_tokens`). Send
-  `"reasoning_effort": "xhigh"` (`off`, `low`, `high`, `xhigh`) or disable
-  thinking with `"chat_template_kwargs": {"enable_thinking": false}`.
-- **Vision:** Standard OpenAI `image_url` parts (base64 data URLs and
-  multi-image prompts), cached across turns and reported under
-  `usage.prompt_tokens_details.multimodal_tokens`.
-- **Tools:** OpenAI `tool_calls` with `"strict": true` grammar support on
-  Qwen4's special delimiters (`Hyperflare #982`, verified `6/6` at both `xhigh`
-  and `off`).
-- **Sampling:** The default export uses `temperature: 1.0`, `top_p: 0.95`
-  and `top_k: 20`. Its allowed temperature range is 0.7 to 1.0. Hyperflare
-  clamps a request for zero to 0.7, so the output is still sampled.
-  Check `data[0].flare.sampling_ranges` in `GET /v1/models` for your core.
-- **Prefix cache & metrics:** `usage.prompt_tokens_details.cached_tokens`
-  reports GPU + DRAM hits; pass `stream_options: {"include_usage": true}` when
-  streaming. `GET /health` returns `{"status":"ok"}` and `GET /metrics` exposes
-  Prometheus counters.
-
-## Benchmarks
-
-For v2, see the [cache and startup results](validation/2026-12-26/README.md)
-and [answer checks](validation/2026-12-26/QUALITY.md). The v1 results below are for `mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8` (`C=8`,
-inline NVFP4 KV, DFlash2, vision enabled, native `xhigh`) measured on one RTX
-5090 on December 17, 2026. [scripts/charts.py](scripts/charts.py) regenerates
-all `assets/*.svg` charts from
-[validation/2026-12-17/bench/mxfp0-default](validation/2026-12-17/bench/mxfp0-default).
-
-### Quality and token reduction (`xhigh`, unmodified prompts)
-
-| Check | Local NVIDIA (`NX`) | Local Swift (`SX`) | Default (`mxfp0`) |
-| --- | ---: | ---: | ---: |
-| GPQA Diamond dev s0/1 (`n=396`) | 88.13% (349) | 87.12% (345) | **87.63% (347/396)** |
-| GPQA Diamond pooled 4-seed s0–3 (`n=792`) | | | **86.74% (687/792)** (clears 86.70%) |
-| GPQA mean / median tokens (dev / 4-seed) | 7,835 / 1,514.5 | 4,984 / 1,082.5 | **5,200 / 1,059.5** (**5,178 / 1,075.5**) |
-| IFBench loose (`n=600`, AllenAI `regrade.py`) | 51.33% (308) | 51.50% (309) | **53.17% (319/600)** (clears 52.58%) |
-| IFBench strict (`n=600`, AllenAI `regrade.py`) | 43.33% (260) | 42.17% (253) | **44.33% (266/600)** |
-| IFBench mean / median tokens (`xhigh`) | 10,582 / 3,972.5 | 6,984 / 3,040 | **6,827 / 3,257.5** |
-| Exact-target full-vocab PPL (60 passages, 7,680 pos) | 3.0339 (+2.39%) | 2.9630 (ref) | **2.9849 (+0.74%)** (code `2.0156`, math `1.8400`) |
-| GSM8K-200 (`C=8`, `T=0`, `xhigh`) | | | **199/200 (99.5%)** in **27.2 s** |
-| Tool/code suite ([scripts/tool_code_eval.py](scripts/tool_code_eval.py)) | | | **9/10** (`5/5` tools, strict JSON, CUDA/Rust/VRAM) |
-| Smoke & strict tools ([smoke.py](scripts/smoke.py), [strict_tools.py](scripts/strict_tools.py)) | | | **7/7** smoke; **6/6** strict (`xhigh`) & **6/6** (`off`) |
-
-See [validation/2026-12-17/README.md](validation/2026-12-17/README.md) for the
-complete ablation log (`E001–E006-verify`), IFBench protocol details, and
-reproduction steps.
-
-### Prefill
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/prefill.dark.svg">
-  <img alt="Prefill reaches 33.2K tok/s at 32K, 31.3K at 131K, and 28.6K tok/s at 254K (8.90 s TTFT)" src="assets/prefill.light.svg">
-</picture>
-
-| Prompt tokens | TTFT | Throughput |
-| ---: | ---: | ---: |
-| 1,069 | 0.06 s | 17,687 tok/s |
-| 4,125 | 0.15 s | 27,106 tok/s |
-| 16,422 | 0.50 s | 32,678 tok/s |
-| 32,845 | **0.99 s** | **33,231 tok/s** |
-| 131,013 | 4.18 s | 31,329 tok/s |
-| 254,243 | **8.90 s** | **28,561 tok/s** |
-
-Cold prompt bodies with thinking off and one output token (medians of three
-runs per length; TTFT includes HTTP and tokenization).
-
-### Concurrent decode
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/concurrency.dark.svg">
-  <img alt="Concurrent decode scales from 335 tok/s at 1 stream to 1,553 tok/s at 8 streams with NVFP4 KV, DFlash2, and vision" src="assets/concurrency.light.svg">
-</picture>
-
-| Concurrent streams | Aggregate | Per stream | TTFT p50 |
-| ---: | ---: | ---: | ---: |
-| 1 | 335 tok/s | 339 tok/s | 0.040 s |
-| 2 | 595 tok/s | 300 tok/s | 0.024 s |
-| 4 | 922 tok/s | 259 tok/s | 0.112 s |
-| **8** | **1,553 tok/s** | **211 tok/s** | 0.111 s |
-
-Simultaneous 1,024-token prose streams with thinking on (`xhigh`), DFlash2,
-vision loaded, and the full 990,272-token NVFP4 KV pool available.
-
-### Single-stream and coding-agent decode
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/decode.dark.svg">
-  <img alt="Single-stream decode: 355 prose, 510 code, and 855 reasoning tok/s" src="assets/decode.light.svg">
-</picture>
-
-| Prompt | Decode (`T=1`) | Decode (`T=0`) | Accept length (`T=1`) |
-| --- | ---: | ---: | ---: |
-| Prose essay | **355 tok/s** | 374 tok/s | 2.06 |
-| Python module with tests | **510 tok/s** | 533 tok/s | 3.19 |
-| Math word problem | **855 tok/s** | 902 tok/s | 5.35 |
-
-Median of three 1,024-token streams (`5.82–6.26 ms/step` at `T=1`,
-`5.86–6.27 ms/step` at `T=0`). In the matched 5-trial `recipe.sh` comparison
-against local NVIDIA NVFP4, standard `C=1` reached `357 / 598 / 893 tok/s`
-(`+11.6% / +21.8% / +13.9%`).
-
-**Coding-agent decode** ([scripts/agentbench.py](scripts/agentbench.py), 30
-turns across real Python tool-result histories from `vllm/v1`, thinking on,
-generated calls never executed):
-
-| History | Decode |
-| ---: | ---: |
-| 8K tokens | **515 tok/s** |
-| 32K tokens | **443 tok/s** |
-| 100K tokens | **412 tok/s** |
-| Pooled across all 30 turns | **449 tok/s** (`2.64` median accept length) |
-
-### Decode as the context fills
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/depth.dark.svg">
-  <img alt="Decode holds 294 tok/s at 1K, 297 at 8K, 312 at 32K, 305 at 131K, 280 at 246K, and 215 tok/s at 500K context" src="assets/depth.light.svg">
-</picture>
-
-Only 10 of Qwen4's 40 layers use KV cache; the other 30 are fixed-state Gated
-DeltaNet layers. Thinking-off story decode holds at **294 / 297 / 312 / 305 /
-280 / 215 tok/s** from `1K` through `500K` context.
-
-### Long context and VRAM
-
-| Check | Result |
-| --- | --- |
-| Needle retrieval (`32K / 128K / 254K` at 10%, 50%, 90% depth) | **9/9 exact** (`1.11 s / 4.30 s / 9.04 s` mean) |
-| Ultra-long single-GPU needle (`500K / 750K / 900K`, 50% depth) | **Exact** at `500,013` (`20.5 s`), `750,134` (`35.0 s`), and **900,319 tokens (`45.6 s`)** |
-| Three distinct `250K–254K` prompts back to back | **3/3 exact** (`8.89–9.08 s` each) |
-| Three-turn conversation on a `248K` prefix | **3/3 exact**; turns 2 and 3 reused `248,058 / 248,089` cached tokens in **0.38 s / 0.16 s** |
-| Resident / peak VRAM (`254K` stress & `900K` needle) | **32,002 of 32,607 MiB** flat (**0** allocator retries or OOMs) |
-
-## How it fits in 32 GB
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/vram.dark.svg">
-  <img alt="VRAM budget: 22.88 GiB weights, 1.87 GiB kernels and 57 CUDA graphs, 6.50 GiB NVFP4 KV cache (990,272 tokens, C=8), 0.59 GiB headroom" src="assets/vram.light.svg">
-</picture>
-
-- **Weights (`22.88 GiB`):** Untouched NVIDIA ModelOpt W4A4 routed experts,
-  pre-packed GPTQ-MXFP8 + ExactLeftNull Swift GDN/QSA attention, BF16 shared
-  experts, hyperconnections, indexer, `embed_tokens`, `lm_head`, vision tower,
-  and the DFlash2 draft (`--online-mxfp8` + `--draft-head-quantization mxfp8`).
-  The 19.1 GiB FP8 PLE n-gram table stays in host RAM by default.
-- **Kernels, 57 CUDA graphs & static buffers (`1.87 GiB`):** Prefill, packed
-  speculative decode (`C=8`), snapshot, and vision graphs pre-allocated once
-  (`2,301` functions).
-- **NVFP4 KV cache & snapshots (`6.50 GiB`):** `15,473` inline 144-byte KV
-  pages (`128 B` E2M1 + `16 B` E4M3 block-16 scales) = **990,272 KV tokens**
-  and `77` snapshot slots, plus a **28.0 GiB** host-DRAM prefix cache
-  (`66,727` slots, lossless CPU `ZKV1` compression).
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/context.dark.svg">
-  <img alt="KV tokens in 32 GB: 990,272 with NVFP4 KV and 8 streams (default), 895,616 at 16 streams, vs. 507,904 with FP8 KV" src="assets/context.light.svg">
-</picture>
+- **Reasoning.** Read `message.reasoning_content` and `usage.completion_tokens_details.reasoning_tokens`. Send `"reasoning_effort": "xhigh"` for Swift's token-reduction protocol. The template defaults to `high`. To disable thinking, send `"chat_template_kwargs": {"enable_thinking": false}`.
+- **Sampling.** Defaults are `temperature: 1.0`, `top_p: 0.95`, and `top_k: 20`. Temperature ranges from 0.7 to 1.0 and zero clamps to 0.7. Check `data[0].flare.sampling_ranges` in `GET /v1/models`.
+- **Tools.** OpenAI `tool_calls` support `"strict": true`. The grammar probe passed 6/6 at both `xhigh` and `off`.
+- **Vision.** Use `image_url` parts for one or more images. The server caches multimodal prefixes and reports `usage.prompt_tokens_details.multimodal_tokens`.
+- **Prefix cache and metrics.** `usage.prompt_tokens_details.cached_tokens` counts GPU and DRAM hits. Send `"stream_options": {"include_usage": true}` when streaming. Check `GET /health` for readiness and `GET /metrics` for Prometheus counters.
 
 ## Configuration
 
-### Export variables (`export.sh`)
+| Stage | Variable | Default | Purpose |
+| --- | --- | --- | --- |
+| Both | `GPU_UUID` / `GPU` | `0` | Select one GPU by UUID or index. |
+| Both | `MAX_CONCURRENCY` | `8` | Baked into the CUDA graphs. Use the same value at startup. |
+| Export | `KV_FORMAT` | `nvfp4` | Inline QSA KV format. Use `fp8` for calibrated FP8. |
+| Export | `SPEC` | `dflash2` | Speculative decoding method, `dflash2` or `mtp`. |
+| Export | `DRAFT_HEAD_QUANT` | `mxfp8` | DFlash2 draft head precision. `nvfp4` saves about 238 MiB VRAM. |
+| Export | `FORCE_MOE_A16` | `0` | Set `1` for W4A16 MoE decode with A4 prefill. |
+| Export | `CYBER_GLP` / `STEERING_DEFAULT` | `0` / `0.5` | Enable the gated GLP sidecar and set its default scale. |
+| Export | `STEERING_GGUF` / `STEERING_SIDECAR` | Empty | Supply a custom Qwen4 GLP v1 GGUF or converted safetensors sidecar. |
+| Export | `PREFILL_CHUNK` | `4096` | Prefill chunk size in tokens, a multiple of 64. |
+| Runtime | `PORT` / `BIND_ADDRESS` | `8041` / `127.0.0.1` | Host port and bind address. |
+| Runtime | `SERVED_MODEL_ID` | `swift-qwen4-35b-a3b-nvfp4-hybrid` | Model ID in `/v1/models` and chat requests. |
+| Runtime | `PLE_STORAGE` | `ram` | PLE table placement, `ram` or `disk`. |
+| Runtime | `PREFIX_CACHE_MEM` | `32G` | Host prefix cache budget. Use `0` to disable. |
+| Runtime | `KV_COMPRESSION` | `cpu` | KV checkpoint compression, `cpu`, `gpu`, or `off`. |
+| Runtime | `SCHEDULER_POLICY` | `balanced` | Scheduler mode, `balanced` or `throughput`. |
+| Runtime | `RESPONSE_METRICS` | `0` | Set `1` to add per-request timing `metrics`. |
+| Runtime | `MIN_FREE_MIB` | `31000` | Free VRAM required at startup. |
+| Runtime | `EXTRA_ARGS` | Empty | Extra `flare run` flags. Can override `--max-concurrency`, `--kv-cache-limit`, and `--kv-cache-extend`. |
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `GPU_UUID` / `GPU` | `0` | Single GPU for export, by UUID or index |
-| `KV_FORMAT` | `nvfp4` | QSA KV cache format (`nvfp4` default, `990,272` tok at `C=8`; `fp8` fallback) |
-| `SPEC` | `dflash2` | `dflash2` (default) or `mtp` |
-| `MAX_CONCURRENCY` | `8` | Simultaneous streams baked into CUDA graphs |
-| `DRAFT_HEAD_QUANT` | `mxfp8` | Draft `lm_head` precision (`mxfp8` default; `nvfp4` saves ~238 MiB VRAM) |
-| `FORCE_MOE_A16` | `0` | Set `1` for W4A16 MoE decode + A4 prefill |
-| `CYBER_GLP` | `0` | Set `1` at export time to include [Cyber GLP steering](#extras-cyber-glp-steering-cyber_glp1) |
-| `STEERING_DEFAULT` | `0.5` | Default `core_parameters.steering_scale` in `[0.0, 1.0]` when GLP is enabled |
-| `STEERING_GGUF` / `STEERING_SIDECAR` | empty | Optional custom Qwen4 GLP v1 `.gguf` or converted `.safetensors` sidecar |
-| `PREFILL_CHUNK` | `4096` | Prefill chunk size (multiple of 64) |
-| `AUTOTUNE_EFFORT` | `default` | `off`, `default`, or `audit` |
-| `COMPILE_WORKERS` | `min(nproc, 12)` | Parallel TorchInductor worker budget during export |
-| `MODEL_ROOT`, `FLARE_CACHE_DIR` | see `config.sh` | Source weights root and persistent Flare core/kernel cache |
-
-### Runtime variables (`serve.sh` / `start.sh`)
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `PORT` | `8041` | Host port |
-| `BIND_ADDRESS` | `127.0.0.1` | Host address to bind (`0.0.0.0` exposes to LAN) |
-| `GPU_UUID` / `GPU` | `0` | Single GPU, by UUID or index |
-| `SERVED_MODEL_ID` | `swift-qwen4-35b-a3b-nvfp4-hybrid` | Model ID advertised by `/v1/models` |
-| `MAX_CONCURRENCY` | `8` | Stream limit for the exported core. Set this to match your export. |
-| `PLE_STORAGE` | `ram` | PLE embedding table placement (`ram` or `disk`) |
-| `PREFIX_CACHE_MEM` | `32G` | Host DRAM prefix cache budget (lower on 64 GiB hosts; `0` disables) |
-| `KV_COMPRESSION` | `cpu` | Lossless KV checkpoint compression (`cpu`, `gpu`, or `off`) |
-| `SCHEDULER_POLICY` | `balanced` | `balanced` or `throughput` |
-| `AUTO_TRUST_LOCAL_DEV` | `1` | Auto-trust the local `local-development` signing key |
-| `RESPONSE_METRICS` | `0` | `1` adds per-request timing `metrics` for llama-swap |
-| `MIN_FREE_MIB` | `31000` | Free VRAM required before starting |
-| `EXTRA_ARGS` | empty | Extra `flare run` flags. Explicit values override `--max-concurrency`, `--kv-cache-limit memory` and `--kv-cache-extend off`. |
+See [config.sh](config.sh), [export.sh](export.sh), and [serve.sh](serve.sh)
+for `MODEL_ROOT`, `FLARE_CACHE_DIR`, `AUTOTUNE_EFFORT`, `COMPILE_WORKERS`, and `AUTO_TRUST_LOCAL_DEV`.
 
 ### PLE storage
 
-Keep `PLE_STORAGE=ram` when the 19.1 GiB FP8 n-gram table fits in host RAM.
-`PLE_STORAGE=disk` saves ~15.1 GiB of RAM by prefetching rows from NVMe with a
-4 GiB host cache. Measured on December 13, 2026 (`jmni`, one stream, Samsung
-970 EVO NVMe): prose decode `372 -> 351 tok/s` (`-5.8%`), step time
-`5.29 -> 5.63 ms` (`+6.4%`), 26K–29K Python TTFT `832 -> 1,069 ms` (`+28.5%`),
-32K synthetic TTFT `981 -> 1,004 ms` (`+2.3%`).
+`PLE_STORAGE=ram` holds the 19.1 GiB FP8 table in host RAM. `PLE_STORAGE=disk` saves about 15.1 GiB by prefetching rows from NVMe into a 4 GiB host cache.
+On December 13 (JMNI, one stream, Samsung 970 EVO), disk reduced prose decode from 372 to 351 tok/s (−5.8%) and raised step time from 5.29 to 5.63 ms (+6.4%).
+TTFT rose from 832 to 1,069 ms for 26K–29K Python prompts (+28.5%) and from 981 to 1,004 ms at 32K synthetic (+2.3%).
 
-## Extras: Cyber GLP steering (`CYBER_GLP=1`)
+### Optional Cyber GLP steering
 
-Weightle.ss Cyber GLP has been tested on the default
-`mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8` checkpoint. It applies an 8,192-dimensional
-steering vector after each of layers 1–39 without changing the model weights.
-The default install skips GLP and requires no Hugging Face token.
-
-**The GLP download is gated.** Sign in to Hugging Face and accept the access
-conditions on the [Cyber GLP model page](https://huggingface.co/msuiche/Qwen4-35B-A3B-msuiche-cyber-GLP-L39).
-Use a [token](https://huggingface.co/settings/tokens) from the same account
-with read access to that repository. Both scripts pass `HF_TOKEN` to Docker.
-Signing in on the host alone won't authenticate the download.
-
-For an existing installation, stop the server with `./stop.sh` and replace
-`./install.sh` below with `./export.sh`. To keep both cores, set a separate
-`FLARE_CACHE_DIR` for the GLP export and use that same directory when starting
-the GLP server. The prompt hides your token and keeps it out of shell history.
+Accept access to the gated [Cyber GLP sidecar](https://huggingface.co/msuiche/Qwen4-35B-A3B-msuiche-cyber-GLP-L39) and export a read-capable `HF_TOKEN` for Docker.
 
 ```bash
 (
-  printf 'Hugging Face token: '
-  read -rs HF_TOKEN || exit 1
+  IFS= read -rsp 'Hugging Face token: ' HF_TOKEN || exit 1
   printf '\n'
-  export HF_TOKEN
+  export HF_TOKEN FLARE_CACHE_DIR="$HOME/.cache/flare-mxfp0-qwen4-glp"
   CYBER_GLP=1 ./install.sh
-) && ./start.sh
+)
 ```
 
-Override the scale per request in `[0.0, 1.0]` via
-`"core_parameters": {"steering_scale": 1.0}` without restarting (default `0.5`,
-`0.0` disables; prefix cache entries isolate by scale). Custom GLP v1 files can
-be passed via `STEERING_GGUF` or `STEERING_SIDECAR`.
+For an existing install, use `./export.sh` in the same block. Start the GLP core with that `FLARE_CACHE_DIR`.
+Set `"core_parameters": {"steering_scale": 0.5}` per request in `[0.0, 1.0]` (`0.0` disables steering). The export default is `0.5`.
 
-## llama-swap
+## Benchmarks
 
-[examples/llama-swap.yaml](examples/llama-swap.yaml) configures
-`swift-qwen4-35b-a3b-nvfp4-hybrid` on llama-swap v263. Run `./install.sh` once
-with the GPU idle, replace `/path/to` with the parent directory of this
-checkout, and send `"reasoning_effort": "xhigh"` in requests.
+### v2 cache and startup
 
-`serve.sh` replaces itself with `docker run` (`qwen4-35b-a3b-${PORT}-${PID}`)
-so `cmdStop` cleanly unloads the container (~30 s startup). `RESPONSE_METRICS=1`
-emits per-request TTFT and ITL metrics for llama-swap's activity columns.
+| Median | v1 | v2 fixed |
+| --- | ---: | ---: |
+| 74K chat branch TTFT | 200.2 ms | **44.5 ms** |
+| Follow-up TTFT | 36.2 ms | **19.0 ms** |
+| GPU replay TTFT | 24.5 ms | **5.0 ms** |
+| Branch host restore | 566.24 MiB | **70.38 MiB** |
+| Cold startup on one NVMe | 26.1 s | **25.4 s** |
 
-## Validation and patches
+The startup comparison used a separate signed core with 997,568 KV tokens.
+See the [v2 run conditions](validation/2026-12-26/README.md) and [answer checks](validation/2026-12-26/QUALITY.md).
+
+### v1 core throughput and quality
+
+| Throughput test | Result |
+| --- | --- |
+| Cold prefill, 32K / 131K / 254K | 33.2K / 31.3K / 28.6K tok/s |
+| Aggregate decode, 1 / 2 / 4 / 8 streams | 335 / 595 / 922 / 1,553 tok/s |
+| Single-stream prose / code / reasoning (`T=1`) | 355 / 510 / 855 tok/s |
+| Coding agent, 8K / 32K / 100K | 515 / 443 / 412 tok/s (449 pooled over 30 turns) |
+| Decode at 1K / 8K / 32K / 131K / 246K / 500K, thinking off | 294 / 297 / 312 / 305 / 280 / 215 tok/s |
+
+| Quality check | Result |
+| --- | --- |
+| GPQA Diamond, four seeds | **86.74%** (687/792), 5,178 mean completion tokens |
+| IFBench, two seeds | **53.17%** loose / **44.33%** strict, 6,827 mean completion tokens |
+| Exact-target full-vocabulary perplexity | **3.0257 (+2.11%)** vs local Swift on 7,680 positions, code `2.0465`, math `1.8538` |
+| GSM8K-200 | **199/200** (99.5%) in 27.2 s |
+| Tool/code, smoke, and strict tools | **9/10** tool/code, **7/7** smoke, **6/6** strict at `xhigh` and `off` |
+| Needle retrieval, 32K / 131K / 254K | **9/9 exact**, mean 1.11 / **4.31** / 9.04 s |
+
+See the [December 17 evaluation](validation/2026-12-17/README.md) and [v1 release measurements](CHANGELOG.md#v1--initial-tagged-release).
+
+## How it fits in 32 GB
+
+- **22.88 GiB** of GPU weights. The **19.1 GiB** FP8 PLE n-gram table stays in host RAM by default.
+- **1.87 GiB** for kernels, static buffers, and 57 CUDA graphs (2,301 functions).
+- **6.50 GiB** of inline NVFP4 KV cache (144 bytes per QSA token-head) for 990,272 tokens and 77 snapshots, backed by **28 GiB** of compressed host cache.
+- **0.59 GiB** of VRAM headroom in the [recorded budget](validation/2026-12-08/bench/configs.json).
+
+## Validation
 
 ```bash
 python3 scripts/smoke.py http://127.0.0.1:8041 swift-qwen4-35b-a3b-nvfp4-hybrid
 python3 scripts/strict_tools.py http://127.0.0.1:8041 swift-qwen4-35b-a3b-nvfp4-hybrid
 ```
 
-- **Scripts:** [smoke.py](scripts/smoke.py) (7 checks),
-  [strict_tools.py](scripts/strict_tools.py) (`--effort xhigh` / `off`),
-  [tool_code_eval.py](scripts/tool_code_eval.py) (10 fixed cases),
-  [needle.py](scripts/needle.py), [bench.py](scripts/bench.py)
-  (`branch`, `decode`, `prefill`, `depth_decode`, `needle`, `stress`, `concurrency`, `gsm8k`),
-  and [agentbench.py](scripts/agentbench.py).
-- **Patches:** [nvfp4_kv_cache.py](patches/nvfp4_kv_cache.py) (inline 144-byte
-  NVFP4 QSA KV cache), [inference_pr736_merge.patch](patches/inference_pr736_merge.patch)
-  (exporter source), [defer_ram_embeddings.patch](patches/defer_ram_embeddings.patch)
-  (single-GPU startup),
-  [flare_response_metrics.py](patches/flare_response_metrics.py),
-  [radixark_ple_scale.py](patches/radixark_ple_scale.py), and
-  [glp_residual_steering.py](patches/glp_residual_steering.py).
-- **Reports:** [v2 cache and startup](validation/2026-12-26/README.md),
-  [2026-12-17 closure](validation/2026-12-17/README.md),
-  [2026-12-16 merges](validation/2026-12-16/README.md),
-  [2026-12-15 NVIDIA](validation/2026-12-15/README.md),
-  [2026-12-13 strict tools](validation/2026-12-13/README.md),
-  [2026-12-12 Swift](validation/2026-12-12/README.md),
-  [2026-12-10 JMNI](validation/2026-12-10/README.md).
+See the [validation guide](docs/validation.md) for all suites, patches, and dated reports.
 
-## Credits, files, and license
-
-- Qwen team ([Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B)),
-  NVIDIA ([nvidia/Qwen4-35B-NVFP4](https://huggingface.co/nvidia/Qwen4-35B-NVFP4),
-  [Hyperflare](https://github.com/NVIDIA/hyperflare-inference)), UkisAI
-  ([ukisai/Swift-Qwen4-35B-A3B](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B)),
-  Adrien Brault ([Swift NVFP4A16 4o6](https://huggingface.co/AdrienBrault/Swift-Qwen4-35B-A3B-NVFP4A16-4o6)),
-  JMNI-Labs ([NVFP4 Hybrid](https://huggingface.co/JMNI-Labs/Qwen4-35B-A3B-NVFP4-Hybrid)),
-  RadixArk ([DFlash2 draft](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)),
-  Matt Suiche ([Cyber GLP](https://huggingface.co/msuiche/Qwen4-35B-A3B-msuiche-cyber-GLP-L39)),
-  and Local Inference Lab ([hyperflare-recipes](https://github.com/local-inference-lab/hyperflare-recipes),
-  [flashinfer](https://github.com/local-inference-lab/flashinfer)).
+## Files and license
 
 | Path | Purpose |
 | --- | --- |
-| [`Dockerfile`](Dockerfile), [`config.sh`](config.sh) | Pinned Rust/Python build, profile defaults, ports, and revisions |
-| [`build.sh`](build.sh), [`export.sh`](export.sh), [`install.sh`](install.sh) | Build Docker image, fetch weights, and compile the GPU core |
-| [`serve.sh`](serve.sh), [`start.sh`](start.sh), [`stop.sh`](stop.sh) | Foreground and background `flare run` launchers |
-| [`patches/`](patches), [`scripts/`](scripts), [`assets/`](assets) | Build/export patches, validation/benchmark scripts, and SVG charts |
-| [`validation/`](validation), [`EXPERIMENTS.md`](EXPERIMENTS.md), [`CHANGELOG.md`](CHANGELOG.md), [`WATCHLIST.md`](WATCHLIST.md) | Raw benchmark JSON, ablation logs, release history, and upstream tracking |
-| [`examples/llama-swap.yaml`](examples/llama-swap.yaml) | Single-GPU llama-swap routing config |
+| [Dockerfile](Dockerfile), [config.sh](config.sh) | Pinned build and defaults |
+| [build.sh](build.sh), [export.sh](export.sh), [install.sh](install.sh) | Build the image, fetch weights, and export the core |
+| [serve.sh](serve.sh), [start.sh](start.sh), [stop.sh](stop.sh) | Run in the foreground or manage the background server |
+| [patches/](patches), [scripts/](scripts) | Build patches and validation tools |
+| [docs/validation.md](docs/validation.md), [validation/](validation) | Test guide and dated evidence |
+| [EXPERIMENTS.md](EXPERIMENTS.md), [CHANGELOG.md](CHANGELOG.md), [WATCHLIST.md](WATCHLIST.md) | Ablations, release history, and upstream tracking |
 
-This repository's code is licensed under the [MIT License](LICENSE). Check the
-upstream licenses (Apache-2.0 for Qwen4, NVIDIA NVFP4, Swift, and
-`mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8`) before redistributing weights or
-exported cores.
+Credit goes to [Qwen](https://huggingface.co/Qwen/Qwen4-35B-A3B), [NVIDIA](https://huggingface.co/nvidia/Qwen4-35B-NVFP4),
+[UkisAI](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B), [Adrien Brault](https://huggingface.co/AdrienBrault/Swift-Qwen4-35B-A3B-NVFP4A16-4o6),
+[JMNI-Labs](https://huggingface.co/JMNI-Labs/Qwen4-35B-A3B-NVFP4-Hybrid), [RadixArk](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2),
+[Matt Suiche](https://huggingface.co/msuiche/Qwen4-35B-A3B-msuiche-cyber-GLP-L39), and Local Inference Lab ([recipes](https://github.com/local-inference-lab/hyperflare-recipes) and [FlashInfer](https://github.com/local-inference-lab/flashinfer)).
+
+The recipe code uses the [MIT License](LICENSE). Weights and exported cores remain subject to their upstream licenses, including Apache-2.0 for Qwen4, NVIDIA NVFP4, Swift, and the default mxfp0 checkpoint.

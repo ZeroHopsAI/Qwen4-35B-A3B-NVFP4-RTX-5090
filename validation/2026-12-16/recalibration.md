@@ -156,7 +156,7 @@ runs. The one-point change is too small to establish an improvement.
 
 ## What the conversion and the prompt changed
 
-The [export patch](../../patches/swift_mxfp8.patch) packs selected BF16
+The [export patch](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/blob/611296f31945ae4a86512e9a464fc3b042cc5568/patches/swift_mxfp8.patch) packs selected BF16
 attention projections as MXFP8 during loading. The routed experts keep
 NVFP4 weights and activations. The original checkpoints stay read-only.
 The 130 source matrices become 80 groups because the loader concatenates

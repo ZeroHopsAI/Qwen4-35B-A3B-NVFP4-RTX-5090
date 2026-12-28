@@ -39,7 +39,7 @@ ending in `length`, even when the answer was already correct. Each run used
 | Reverse MXFP8 | 30 | 94 | 94 | 23 | 241 | 14 | 335,865 | 197.9 |
 | Calibrated MXFP8 | 28 / 28 | 91 / 92 | 98 / 100 | 27 / 23 | 244 / 243 | 5 / 6 | 208,426 / 251,982 | 135.8 / 153.9 |
 
-The [profile table](../../README.md#combine-nvidia-and-swift) maps each swap
+The [profile table](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/blob/611296f31945ae4a86512e9a464fc3b042cc5568/README.md#combine-nvidia-and-swift) maps each swap
 to its launch command. The first NVIDIA quality run overlapped some host
 checksum work. On the second pass the calibrated merge also finished ahead
 of both parents. It used 230,204 thinking tokens on average, close to Swift's
@@ -140,7 +140,7 @@ With these prompts the hybrid passed all five abstention cases, including
 the two it previously missed. It missed five AIME problems. This one pass
 gives no reason to enable the verification message by default.
 
-We also tested the [example request](../../README.md#combine-nvidia-and-swift)
+We also tested the [example request](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/blob/611296f31945ae4a86512e9a464fc3b042cc5568/README.md#combine-nvidia-and-swift)
 against llama-swap on port 8000. It switched from Swift MXFP8 to the
 calibrated profile and returned 391 for 23 × 17. The hybrid passed 7/7
 smoke checks and 6/6 tool checks each with thinking off and at `xhigh`.
@@ -313,11 +313,11 @@ would leave the model unchanged.
   trained the routed blocks for shorter reasoning, so the attention swap
   alone might lose that benefit.
 
-[The merger](../../scripts/merge_swift.py) replaces byte ranges in temporary
+[The merger](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/blob/611296f31945ae4a86512e9a464fc3b042cc5568/scripts/merge_swift.py) replaces byte ranges in temporary
 copies, then the exporter mounts those shards read-only over the base checkpoint.
 The base supplies the tokenizer, embedding tables, output head, vision encoder,
 expert routing and all untouched tensors. The draft stays fixed. MXFP8 runs
-apply [the same conversion](../../patches/swift_mxfp8.patch) at export.
+apply [the same conversion](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/blob/611296f31945ae4a86512e9a464fc3b042cc5568/patches/swift_mxfp8.patch) at export.
 
 For the first attention swap we independently compared SHA-256 digests of
 every tensor in NVIDIA shards 2 through 4 with the intended source. All 130
@@ -361,7 +361,7 @@ export path are archived there. The current serving profiles use the
 standard merger.
 
 Run the following in Bash from the repository root on an idle GPU, one
-profile at a time. [Install the selected profile](../../README.md#combine-nvidia-and-swift)
+profile at a time. [Install the selected profile](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/blob/611296f31945ae4a86512e9a464fc3b042cc5568/README.md#combine-nvidia-and-swift)
 first. The temporary directory stores the datasets and client results.
 
 ```bash

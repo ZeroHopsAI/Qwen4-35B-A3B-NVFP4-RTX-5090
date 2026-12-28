@@ -29,8 +29,8 @@ The JMNI run overlapped the NVIDIA checkpoint download. The profiles use differe
 
 ## Reproduce the timing and gateway checks
 
-Install both profiles and configure [llama-swap](../../README.md#llama-swap).
-From the repository root, run this Bash block for JMNI, then change the first
+Install both profiles and configure [llama-swap](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/blob/75c7fe8ea8e93ce7035eb29e37051faf812006f2/README.md#llama-swap).
+From that archived checkout, run this Bash block for JMNI, then change the first
 assignment to `QWEN4_PROFILE=nvidia` and repeat. The smoke checks load the model through the
 gateway. The timing probes use the backend port assigned by llama-swap.
 

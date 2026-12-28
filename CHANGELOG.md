@@ -13,7 +13,7 @@ breakdowns and rejected experiments are documented in
 - The server now loads the RAM embedding table after the GPU weights,
   with two readers. Median startup on one NVMe drive was 25.4 s,
   compared with 26.1 s on v1 and 32.5 s before the fix.
-- The [upgrade](README.md#upgrade-from-v1) keeps the v1 weights, exporter
+- The [upgrade](README.md#upgrading) keeps the v1 weights, exporter
   and signed core. The launcher sets eight streams by default.
 
 Both versions retrieved all nine codes on each launch. One uncached v2
@@ -24,8 +24,67 @@ for measurements and reproduction steps.
 ## v1 · Initial tagged release
 
 The [v1 release](https://github.com/ZeroHopsAI/Qwen4-35B-A3B-NVFP4-RTX-5090/releases/tag/v1)
-uses the Swift MXFP8 hybrid by default. See the
-[December 17 evaluation](validation/2026-12-17/README.md).
+uses the Swift MXFP8 hybrid by default. At native `xhigh` with unmodified
+prompts, the hybrid cleared the NVIDIA GPQA Diamond and IFBench accuracy
+floors. It retained 92.4% of Swift's local mean token savings on GPQA dev
+seeds and 104.4% on IFBench. The [December 17 evaluation](validation/2026-12-17/README.md)
+has the full quality scorecard, including the 3.0257 (+2.11% vs local Swift)
+exact-target perplexity and the matched comparison against local NVIDIA NVFP4.
+
+### Serving measurements
+
+The [serving benchmark JSON](validation/2026-12-17/bench/mxfp0-default) covers
+the default `mxfp0` core with eight streams, inline NVFP4 KV, DFlash2, and
+vision. Cold prefill used one output token with thinking off, with three
+trials through 32K, two at 131K, and one at 254K. TTFT includes HTTP and
+tokenization.
+
+| Prefill target | TTFT | Throughput |
+| ---: | ---: | ---: |
+| 1K | 0.06 s | 17,686 tok/s |
+| 4K | 0.15 s | 27,105 tok/s |
+| 16K | 0.50 s | 32,678 tok/s |
+| 32K | 0.99 s | 33,231 tok/s |
+| 131K | 4.18 s | 31,329 tok/s |
+| 254K | 8.90 s | 28,561 tok/s |
+
+| Concurrent streams | Aggregate tok/s | Per-stream tok/s | TTFT p50 |
+| ---: | ---: | ---: | ---: |
+| 1 | 335 | 339 | 0.040 s |
+| 2 | 595 | 300 | 0.024 s |
+| 4 | 922 | 259 | 0.112 s |
+| 8 | 1,553 | 211 | 0.111 s |
+
+Concurrent runs used simultaneous 1,024-token prose streams at `xhigh`.
+Single-stream figures are medians of three trials per prompt. Step time
+was 5.82–6.26 ms at `T=1` and 5.86–6.27 ms at requested `T=0`. The core
+[clamps requested temperature zero to 0.7](validation/2026-12-26/QUALITY.md#precision-controls).
+
+| Single-stream prompt | `T=1` tok/s | Requested `T=0` tok/s | Draft accept length at `T=1` |
+| --- | ---: | ---: | ---: |
+| Prose essay | 355 | 374 | 2.06 |
+| Python module with tests | 510 | 533 | 3.19 |
+| Math word problem | 855 | 902 | 5.35 |
+
+Coding-agent decode pooled 449 tok/s over 30 tool-result turns from
+`vllm/v1` (median draft accept length 2.64). Thinking-off story decode at
+1K, 8K, 32K, 131K, 246K, and 500K context reached
+294, 297, 312, 305, 280, and 215 tok/s. Ten of Qwen4's 40 layers use KV
+cache. The other 30 use fixed-state Gated DeltaNet.
+
+- **Retrieval.** The 32K, 131K, and 254K needles passed at all three depths
+  (10%, 50%, and 90%), with mean times of 1.11, 4.31, and 9.04 s.
+  Single needles at 500,013, 750,134, and 900,319 tokens were exact in
+  20.5, 35.0, and 45.6 s.
+- **Stress.** Three distinct 250K–254K prompts passed in 8.89–9.08 s. The
+  248K chat passed all three turns, reusing 248,058 and 248,089 tokens on
+  follow-ups in 0.38 and 0.16 s. The [recorded VRAM budget](validation/2026-12-08/bench/configs.json)
+  stayed flat at 32,002 MiB during 254K stress and 900K retrieval.
+- **Runtime.** v1 reported about 24–31 s cold start with zero runtime JIT.
+  Vision supports cached multi-image prefixes and DFlash2 M-RoPE alignment.
+  The weights include BF16 shared experts, hyperconnections, indexer,
+  token embeddings, target head, and vision tower, plus the MXFP8 DFlash2
+  draft head. The compressed host cache uses lossless CPU `ZKV1`.
 
 ## 2026-12-13 · Strict function calls for JMNI and Swift MXFP8
 
@@ -39,11 +98,11 @@ when starting the server. Model, KV format and speculation defaults are unchange
 
 ## 2026-12-12 · Optional Swift Qwen4 profiles
 
-JMNI remains the default on port 8041. Set [`QWEN4_PROFILE=swift-mxfp8`](README.md#try-swift-qwen4)
-for Swift with MXFP8 attention. Use `swift` for BF16 attention or
-`swift-mxfp8-glp` for MXFP8 with Cyber GLP. Each profile has its own
-compiled core and API model ID. The [llama-swap example](examples/llama-swap.yaml)
-switches between JMNI and the two Swift MXFP8 profiles on one GPU.
+JMNI was the default on port 8041. The profiles were `swift-mxfp8` for MXFP8
+attention, `swift` for BF16 attention, and `swift-mxfp8-glp` for MXFP8 with
+Cyber GLP. Each had its own compiled core and API model ID. See the
+[archived Swift profile guide](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/blob/18f2413ff5610e799ae4b1e5bbc2bca3a032eea4/README.md#try-swift-qwen4)
+and [gateway config](https://github.com/mxfp0/Qwen4-35B-A3B-NVFP4-RTX-5090/blob/18f2413ff5610e799ae4b1e5bbc2bca3a032eea4/examples/llama-swap.yaml).
 
 The [matched comparison](validation/2026-12-12/README.md) uses explicit
 `xhigh` for reasoning. Swift MXFP8 took 25.7% less time than JMNI across
