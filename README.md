@@ -18,7 +18,7 @@ The single-NVMe startup fix brings median startup to **25.4 s**.
 See the [v2 measurements](validation/2026-12-26/README.md), [quality checks](validation/2026-12-26/QUALITY.md#startup-fix),
 [upgrade steps](#upgrading), and [changelog](CHANGELOG.md).
 
-## At a glance
+## Overview
 
 | | Default (`v2`) |
 | --- | --- |
