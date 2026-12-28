@@ -184,7 +184,7 @@ See the [validation guide](docs/validation.md) for benchmark suites and patch de
 
 ## License
 
-The recipe code uses the [MIT License](LICENSE). Weights and exported cores
-remain subject to their upstream licenses, including Apache 2.0 for Qwen4,
-NVIDIA NVFP4, Swift, and the default mxfp0 checkpoint. See
-[CREDITS.md](CREDITS.md) for upstream projects and contributors.
+The recipe uses the [Apache License 2.0](LICENSE).
+Weights and exported cores retain their upstream licenses, including Apache 2.0
+for Qwen4, NVIDIA NVFP4, Swift, and the default mxfp0 checkpoint.
+See [CREDITS.md](CREDITS.md) for upstream projects and contributors.
