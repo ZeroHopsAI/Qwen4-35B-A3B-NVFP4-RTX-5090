@@ -11,3 +11,11 @@ This recipe builds on work from the following projects and contributors:
 - **Matt Suiche:** optional Cyber GLP steering sidecar [msuiche/Qwen4-35B-A3B-msuiche-cyber-GLP-L39](https://huggingface.co/msuiche/Qwen4-35B-A3B-msuiche-cyber-GLP-L39).
 - **Local Inference Lab:** [hyperflare-recipes](https://github.com/local-inference-lab/hyperflare-recipes) and [flashinfer](https://github.com/local-inference-lab/flashinfer).
 - **mxfp0:** [mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8](https://huggingface.co/mxfp0/Swift-Qwen4-35B-A3B-NVFP4-MXFP8) pre-packed hybrid checkpoint (Apache 2.0).
+
+## Missing a credit?
+
+Local inference recipes move fast and pull ideas, patches, checkpoints, and
+fixes from many repos, forks, and PRs, so provenance can be hard to track
+perfectly. If we missed your work or got an attribution wrong, please open a PR
+and we will gladly merge it. No need to make a fuss online claiming we stole
+anything over an honest oversight.
